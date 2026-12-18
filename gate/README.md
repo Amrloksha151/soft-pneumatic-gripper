@@ -18,3 +18,20 @@ Manual mode uses an operator-selected target. Automatic mode uses a pressure est
 ## Decisions to document during implementation
 
 Choose and document the desktop platform and framework, Pico communication protocol, camera/image source, model execution location, units and pressure range, and behavior on connection loss. Keep the UI explicit about whether a target is requested, accepted, and actually measured.
+
+## Stack & development setup
+
+- **Desktop framework:** Tauri v2 (`src-tauri/`, Rust backend)
+- **Frontend:** React + TypeScript + Vite (`src/`)
+
+### Useful commands (run inside `gate/`)
+
+> **Windows MSVC note:** Visual Studio 2019 Build Tools is installed at `C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat` (not auto-discovered by `vswhere` in a plain shell). Run Tauri commands from **x64 Native Tools Command Prompt for VS 2019** or initialize `vcvars64.bat` first:
+> ```bat
+> call "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+> npm run tauri dev
+> ```
+
+- `npm run tauri dev` — start the Vite dev server and launch the Tauri desktop window
+- `npm run build` — type-check and build the frontend bundle (`dist/`)
+- `npm run tauri build` — build the release desktop application and installer
