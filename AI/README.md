@@ -2,12 +2,7 @@
 
 This folder is reserved for the models and supporting assets used to estimate an appropriate gripper pressure from computer-vision input.
 
-## Suggested contents
 
-- Trained model files and any required labels, configuration, or preprocessing metadata.
-- A short description for each model: purpose, input format, output meaning, units, and expected input dimensions.
-- Training and evaluation notes, including dataset provenance, validation results, and known limitations.
-- Version information and any conversion or quantization steps needed for deployment.
 
 ## Runtime placement
 
