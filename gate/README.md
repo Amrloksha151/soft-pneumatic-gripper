@@ -1,37 +1,32 @@
-# Gate Desktop Application
+# Pneumonic Gate
 
-This folder is for the desktop program that connects to and controls the Raspberry Pi Pico. The application is the operator's interface for monitoring the gripper and choosing whether pressure is controlled manually or automatically.
+Pneumonic Gate is the Tauri desktop operator console for the GATE pneumatic gripper. It discovers boards over UDP and uses the firmware's protocol v1 NDJSON TCP service for authenticated control and live telemetry.
 
-## Planned responsibilities
+## Included
 
-- Connect to the Pico through the communication interface selected for the project and show connection health.
-- Offer clear manual and automatic modes, with the current mode visible at all times.
-- In manual mode, let the operator enter a target pressure and send it to the Pico.
-- In automatic mode, coordinate image capture or image input, run or request AI inference, and send the proposed pressure target to the Pico.
-- Display measured pressure, requested pressure, model result where applicable, and device faults or status.
-- Provide an operator-accessible stop/disconnect action and avoid sending targets when the device is unavailable.
+- UDP beacon discovery on port `47800` and direct IPv4 address connection.
+- SHA-256 challenge response using the board's `AUTH_TOKEN`.
+- Controller and observer sessions, including `take_control` requests.
+- Live telemetry, state, acknowledgements, errors, device events, and offline event replay.
+- Manual mode selection, hold-to-jog, and hold-to-run vacuum control.
+- Auto mode joint pose, home, grip, and vacuum release commands.
+- Stop, cancel, reset, and an always-visible emergency-stop action.
+- A pressure history view and subsystem/device state indicators.
 
-## Mode behavior
+The firmware remains responsible for validating commands and enforcing hardware limits. The desktop app does not run image inference yet; automatic mode currently sends operator-entered pose and grip targets.
 
-Manual mode uses an operator-selected target. Automatic mode uses a pressure estimate from the vision/AI pipeline, subject to device-side limits. The Pico remains responsible for validating every command and applying safe pressure limits regardless of the selected mode.
+## Development
 
-## Decisions to document during implementation
+- **Desktop:** Tauri v2 and Rust
+- **Frontend:** React, TypeScript, and Vite
 
-Choose and document the desktop platform and framework, Pico communication protocol, camera/image source, model execution location, units and pressure range, and behavior on connection loss. Keep the UI explicit about whether a target is requested, accepted, and actually measured.
+Run inside `gate/`:
 
-## Stack & development setup
+- `npm install` — install frontend dependencies
+- `npm run tauri dev` — launch the desktop application
+- `npm run build` — type-check and build the frontend bundle
+- `npm run tauri build` — build the release application
 
-- **Desktop framework:** Tauri v2 (`src-tauri/`, Rust backend)
-- **Frontend:** React + TypeScript + Vite (`src/`)
+To connect, discover the board or enter its IPv4 address (the default TCP port is `47801`) and enter the same `AUTH_TOKEN` configured on the board. Discovery uses UDP port `47800` and may be limited by host or network firewall rules.
 
-### Useful commands (run inside `gate/`)
-
-> **Windows MSVC note:** Visual Studio 2019 Build Tools is installed at `C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat` (not auto-discovered by `vswhere` in a plain shell). Run Tauri commands from **x64 Native Tools Command Prompt for VS 2019** or initialize `vcvars64.bat` first:
-> ```bat
-> call "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-> npm run tauri dev
-> ```
-
-- `npm run tauri dev` — start the Vite dev server and launch the Tauri desktop window
-- `npm run build` — type-check and build the frontend bundle (`dist/`)
-- `npm run tauri build` — build the release desktop application and installer
+The Windows Tauri build requires the Rust toolchain and Microsoft C++ build tools. If Visual Studio Build Tools are not initialized in the shell, use the x64 Native Tools Command Prompt before running Tauri commands.

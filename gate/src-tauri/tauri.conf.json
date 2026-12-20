@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "gate",
+  "productName": "Pneumonic Gate",
   "version": "0.1.0",
   "identifier": "com.softpneumaticgripper.gate",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "gate",
+        "title": "Pneumonic Gate",
         "width": 800,
         "height": 600
       }
