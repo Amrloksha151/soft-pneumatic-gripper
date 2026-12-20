@@ -14,7 +14,7 @@ from hal.pwm import PWMChannel
 class VacuumPump:
     """Controls pump MOSFET PWM and optional release solenoid valve."""
 
-    def __init__(self, pump_pin, valve_pin=None):
+    def __init__(self, pump_pin, valve_pin=None, valve_enabled=None):
         self._pwm = PWMChannel(
             pump_pin,
             freq_hz=config.PUMP_PWM_FREQ_HZ,
@@ -24,8 +24,10 @@ class VacuumPump:
         )
         self._pwm.set_duty_u16(0)
 
+        if valve_enabled is None:
+            valve_enabled = config.HAS_RELEASE_VALVE
         self._valve = None
-        if config.HAS_RELEASE_VALVE and valve_pin is not None:
+        if valve_enabled and valve_pin is not None:
             inactive = 0 if config.RELEASE_VALVE_ACTIVE_HIGH else 1
             self._valve = DigitalOut(valve_pin, initial=inactive, purpose="release_valve")
 
@@ -40,6 +42,10 @@ class VacuumPump:
 
         # Rolling average duty estimator (exponential window approximation, zero alloc)
         self._avg_duty = 0.0
+
+    def has_valve(self):
+        """Return True if a release valve is actually configured and present."""
+        return self._valve is not None
 
     def set_valve(self, open_valve):
         """Open or close the optional release solenoid valve."""

@@ -323,3 +323,68 @@ COLAB_RETRY_BACKOFF_MAX_S = 30
 
 # ESP32-CAM metadata (stored & relayed in telemetry; no video processing on MCU)
 CAMERA_STREAM_URL = ""
+
+# ---------------------------------------------------------------------------
+# 9. SUBSYSTEM ENABLE / DISABLE FLAGS (early-development testability)
+# ---------------------------------------------------------------------------
+# One central dictionary to turn whole subsystems on/off, or individual
+# components within a subsystem. Disabled hardware is replaced with no-op stubs
+# so the control loop keeps running without touching absent hardware. That lets
+# you bring subsystems up one at a time without the whole firmware breaking.
+#
+# Hierarchy: SUBSYSTEMS[section]["enabled"] is the master switch for that
+# section. Individual component flags are only consulted when the section is
+# enabled. Set a flag to False to skip hardware init for that component.
+#
+# Example: to test only the arm with no pump, valve, sensors or network:
+#   SUBSYSTEMS["actuation"]["pump"] = False
+#   SUBSYSTEMS["actuation"]["valve"] = False
+#   SUBSYSTEMS["sensing"]["enabled"] = False
+#   SUBSYSTEMS["ai"]["enabled"] = False
+#   SUBSYSTEMS["communication"]["enabled"] = False
+SUBSYSTEMS = {
+    "actuation": {
+        "enabled": True,
+        "servos": True,      # J1/J2/J3/J4 positional + continuous servos
+        "pump": True,        # 12 V vacuum pump PWM (GP6 / GPIO15)
+        "valve": False,      # Release solenoid; also requires HAS_RELEASE_VALVE
+    },
+    "sensing": {
+        "enabled": True,
+        "pressure": True,    # HX710B / analog pressure sensor
+        "loadcell": True,    # HX711 10 kg load cell
+    },
+    "ai": {
+        "enabled": False,
+        "colab": False,      # Outbound HTTP/HTTPS polling client
+    },
+    "communication": {
+        "enabled": True,
+        "wifi": True,        # WiFi station manager
+        "discovery": True,   # UDP beacons (port 47800)
+        "tcp": True,         # NDJSON control server (port 47801)
+    },
+    "system": {
+        "enabled": True,
+        "watchdog": True,    # Hardware watchdog timer
+        "status_led": True,  # Status LED blinking task
+    },
+}
+
+
+def subsystem_enabled(section, component=None):
+    """Return True if a subsystem section (and optionally a component) is enabled.
+
+    A section's ``enabled`` key is the master switch. If it is False, no
+    component under that section is considered enabled. If ``component`` is
+    None, only the master switch is checked.
+    """
+    sec = SUBSYSTEMS.get(section)
+    if not isinstance(sec, dict):
+        return False
+    if not sec.get("enabled", False):
+        return False
+    if component is None:
+        return True
+    return bool(sec.get(component, False))
+

@@ -164,18 +164,27 @@ def run():
         print("7. Save & Exit")
         print("0. Exit WITHOUT saving")
         choice = input("Select: ").strip()
-        if choice == "1":
-            _calibrate_positional("J1", data)
-        elif choice == "2":
-            _calibrate_positional("J2", data)
+        if choice in ("1", "2", "4"):
+            jname = {"1": "J1", "2": "J2", "4": "J4"}[choice]
+            if config.subsystem_enabled("actuation", "servos"):
+                _calibrate_positional(jname, data)
+            else:
+                print("Servo subsystem disabled in config.SUBSYSTEMS - cannot calibrate", jname)
         elif choice == "3":
-            _calibrate_j3(data)
-        elif choice == "4":
-            _calibrate_positional("J4", data)
+            if config.subsystem_enabled("actuation", "servos"):
+                _calibrate_j3(data)
+            else:
+                print("Servo subsystem disabled in config.SUBSYSTEMS - cannot calibrate J3")
         elif choice == "5":
-            _calibrate_pressure(data)
+            if config.subsystem_enabled("sensing", "pressure"):
+                _calibrate_pressure(data)
+            else:
+                print("Pressure sensor disabled in config.SUBSYSTEMS - cannot calibrate")
         elif choice == "6":
-            _calibrate_loadcell(data)
+            if config.subsystem_enabled("sensing", "loadcell"):
+                _calibrate_loadcell(data)
+            else:
+                print("Load cell disabled in config.SUBSYSTEMS - cannot calibrate")
         elif choice == "7":
             save_calibration(config.CALIB_FILE_PATH, data)
             print("Saved calibration with CRC32 to", config.CALIB_FILE_PATH)

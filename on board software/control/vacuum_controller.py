@@ -64,7 +64,7 @@ class VacuumController:
         self.manual_duty = 0.0
         self._integral = 0.0
         self.pump.emergency_off()
-        if config.HAS_RELEASE_VALVE:
+        if self.pump.has_valve():
             self.pump.set_valve(True)
             if mode == "pulse":
                 self._release_until_ms = now_ms + config.RELEASE_PULSE_MS

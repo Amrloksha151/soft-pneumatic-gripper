@@ -21,6 +21,7 @@ from drivers.continuous_servo import ContinuousServo
 from drivers.pump import VacuumPump
 from drivers.pressure_sensor import PressureSensor
 from drivers.loadcell import LoadCell
+from drivers.stubs import NullPump, NullSensor, NullServo
 from control.state_machine import StateMachine
 from control.safety import SafetyGuard
 from control.motion_planner import MotionPlanner
@@ -76,16 +77,34 @@ class RobotController:
         self.fsm = StateMachine()
         self.planner = MotionPlanner(self.safety, config)
 
-        # Safe boot hardware init: pump OFF first, servos detached
-        pump_pin = get_pin_id("pump_pwm")
-        valve_pin = get_pin_id("release_valve", required=False)
-        self.pump = VacuumPump(pump_pin, valve_pin)
-        self.pump.emergency_off()
+        # Subsystem flags ------------------------------------------------------
+        # A disabled subsystem is replaced with a no-op stub rather than being
+        # skipped entirely. That keeps the control loop, telemetry and command
+        # handlers running unchanged while touching no absent hardware.
+        self.actuation_enabled = config.subsystem_enabled("actuation")
+        self.servos_enabled = config.subsystem_enabled("actuation", "servos")
+        self.pump_enabled = config.subsystem_enabled("actuation", "pump")
+        self.valve_enabled = config.subsystem_enabled("actuation", "valve")
+        self.sensing_enabled = config.subsystem_enabled("sensing")
+        self.pressure_enabled = config.subsystem_enabled("sensing", "pressure")
+        self.loadcell_enabled = config.subsystem_enabled("sensing", "loadcell")
+
+        # Safe boot hardware init: pump OFF first, servos detached -------------
+        if self.pump_enabled:
+            pump_pin = get_pin_id("pump_pwm")
+            valve_pin = get_pin_id("release_valve", required=False) if self.valve_enabled else None
+            self.pump = VacuumPump(pump_pin, valve_pin, valve_enabled=self.valve_enabled)
+            self.pump.emergency_off()
+        else:
+            self.pump = NullPump()
         self.vacuum = VacuumController(self.pump, self.safety)
 
         self.servos = {}
         for j in config.JOINT_NAMES:
             jcfg = config.JOINTS[j]
+            if not self.servos_enabled:
+                self.servos[j] = NullServo(j, jcfg)
+                continue
             pin_id = get_pin_id(jcfg["pin_key"])
             if jcfg["kind"] == "positional":
                 self.servos[j] = PositionalServo(j, pin_id, jcfg)
@@ -94,9 +113,13 @@ class RobotController:
                 lmax = get_pin_id("j3_limit_max", required=False)
                 self.servos[j] = ContinuousServo(j, pin_id, jcfg, lmin, lmax)
 
-        self.pressure_sensor = PressureSensor()
-        self.loadcell = LoadCell()
-        self.wdt = Watchdog(config.WDT_TIMEOUT_MS, enabled=config.WDT_ENABLED)
+        # Sensing --------------------------------------------------------------
+        self.pressure_sensor = PressureSensor() if self.pressure_enabled else NullSensor()
+        self.loadcell = LoadCell() if self.loadcell_enabled else NullSensor()
+
+        # Safety hardware watchdog (configurable) ------------------------------
+        wdt_enabled = config.WDT_ENABLED and config.subsystem_enabled("system", "watchdog")
+        self.wdt = Watchdog(config.WDT_TIMEOUT_MS, enabled=wdt_enabled)
 
         # Auto queue and active command tracking
         self._queue = []
@@ -112,6 +135,9 @@ class RobotController:
         self.wifi_rssi = 0
         self.events = EventRingBuffer(config.OFFLINE_EVENT_RING_SIZE)
         self._event_listeners = []
+
+        # Static subsystem snapshot (computed once; safe to share in telemetry)
+        self._subsystem_status = self.subsystem_status()
 
         # Preallocated telemetry snapshot dictionary
         self.telemetry = {
@@ -134,6 +160,7 @@ class RobotController:
             "camera_url": self.camera_url,
             "uptime_ms": 0,
             "free_mem": 0,
+            "subsystems": self._subsystem_status,
         }
 
         self._gc_counter = 0
@@ -155,16 +182,36 @@ class RobotController:
     def uptime_ms(self):
         return max(0, _ticks_diff(_ticks_ms(), self.boot_ms))
 
+    def subsystem_status(self):
+        """Return a snapshot of which subsystems/components are active.
+
+        Useful over telemetry and for host-side tests to confirm that toggling
+        config.SUBSYSTEMS took effect as expected.
+        """
+        return {
+            "actuation": self.actuation_enabled,
+            "servos": self.servos_enabled,
+            "pump": self.pump_enabled,
+            "valve": self.valve_enabled and self.pump.has_valve(),
+            "sensing": self.sensing_enabled,
+            "pressure": self.pressure_enabled,
+            "loadcell": self.loadcell_enabled,
+        }
+
     async def startup_attach_sequence(self):
         """Optionally attach servos one joint at a time at assumed boot pose."""
-        if config.SEQUENTIAL_ATTACH_ENABLED:
+        if config.SEQUENTIAL_ATTACH_ENABLED and self.servos_enabled:
             for j in config.JOINT_NAMES:
                 drv = self.servos[j]
                 if hasattr(drv, "attach"):
                     drv.attach()
                 await asyncio.sleep_ms(config.SEQUENTIAL_ATTACH_DELAY_MS)
         self.fsm.mark_boot_complete()
-        self.log.info("CTRL", "Boot complete -> IDLE (loadcell=%s)" % self.loadcell.backend_name())
+        self.log.info(
+            "CTRL",
+            "Boot complete -> IDLE (loadcell=%s, subsystems=%s)"
+            % (self.loadcell.backend_name(), self.subsystem_status()),
+        )
 
     # ------------------------------------------------------------------
     # External Command Handlers (validated via SafetyGuard)
@@ -456,7 +503,7 @@ class RobotController:
                     )
                 elif cmd == "release":
                     self.vacuum.release(pl["mode"], now_ms)
-                    if pl["mode"] == "vent" or not config.HAS_RELEASE_VALVE:
+                    if pl["mode"] == "vent" or not self.pump.has_valve():
                         cid = self._active_cmd["id"]
                         self._active_cmd = None
                         self._emit_event("cmd_done", {"id": cid})

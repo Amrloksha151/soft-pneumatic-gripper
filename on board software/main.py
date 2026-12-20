@@ -25,22 +25,28 @@ except ImportError:
 
 
 def _force_hardware_safe_early():
-    """Force pump MOSFET LOW and servo pins LOW before full subsystem init."""
-    try:
-        DigitalOut(get_pin_id("pump_pwm"), initial=0, purpose="boot_pump_safe")
-    except Exception:
-        pass
-    if config.HAS_RELEASE_VALVE:
+    """Force pump MOSFET LOW and servo pins LOW before full subsystem init.
+
+    Respects config.SUBSYSTEMS so pins belonging to disabled hardware are
+    never touched (important when testing subsystems independently).
+    """
+    if config.subsystem_enabled("actuation", "pump"):
+        try:
+            DigitalOut(get_pin_id("pump_pwm"), initial=0, purpose="boot_pump_safe")
+        except Exception:
+            pass
+    if config.subsystem_enabled("actuation", "valve") and config.HAS_RELEASE_VALVE:
         try:
             inactive = 0 if config.RELEASE_VALVE_ACTIVE_HIGH else 1
             DigitalOut(get_pin_id("release_valve"), initial=inactive, purpose="boot_valve_safe")
         except Exception:
             pass
-    for j in config.JOINT_NAMES:
-        try:
-            DigitalOut(get_pin_id(config.JOINTS[j]["pin_key"]), initial=0, purpose="boot_servo_" + j)
-        except Exception:
-            pass
+    if config.subsystem_enabled("actuation", "servos"):
+        for j in config.JOINT_NAMES:
+            try:
+                DigitalOut(get_pin_id(config.JOINTS[j]["pin_key"]), initial=0, purpose="boot_servo_" + j)
+            except Exception:
+                pass
 
 
 async def _status_led_task(led, controller, wifi):
@@ -80,48 +86,92 @@ async def _app_main():
     else:
         log.warn("BOOT", "Using default calibration (%s)" % cal_status)
 
-    try:
-        import secrets
-    except ImportError:
-        raise RuntimeError("Missing secrets.py (copy secrets.example.py -> secrets.py)")
-
-    if getattr(secrets, "CAMERA_STREAM_URL", ""):
-        config.CAMERA_STREAM_URL = secrets.CAMERA_STREAM_URL
+    # Secrets are only needed when a network-facing component is active. This
+    # lets pure-hardware or host tests run with communication + AI disabled.
+    need_secrets = (
+        config.subsystem_enabled("communication")
+        or config.subsystem_enabled("ai")
+    )
+    if need_secrets:
+        try:
+            import secrets
+        except ImportError:
+            raise RuntimeError("Missing secrets.py (copy secrets.example.py -> secrets.py)")
+        if getattr(secrets, "CAMERA_STREAM_URL", ""):
+            config.CAMERA_STREAM_URL = secrets.CAMERA_STREAM_URL
+    else:
+        secrets = None
+        log.info("BOOT", "Secrets not loaded (communication and AI disabled)")
 
     from control.controller import RobotController
-    from comms.wifi import WiFiManager
-    from comms.discovery import DiscoveryService
-    from comms.tcp_server import TcpControlServer
-    from comms.colab_client import ColabClient
 
     controller = RobotController()
     controller.camera_url = config.CAMERA_STREAM_URL
 
+    # Communication subsystem -------------------------------------------------
+    wifi = None
+    discovery = None
+    tcp_server = None
     discovery_ref = [None]
 
     def _on_wifi_reconnect(new_ip):
         if discovery_ref[0] is not None:
             discovery_ref[0].trigger_fast_beacons()
 
-    wifi = WiFiManager(secrets, on_reconnect_cb=_on_wifi_reconnect)
-    discovery = DiscoveryService(controller, wifi)
-    discovery_ref[0] = discovery
-    tcp_server = TcpControlServer(controller, secrets, discovery=discovery)
-    colab = ColabClient(controller, wifi, secrets)
+    if config.subsystem_enabled("communication"):
+        from comms.wifi import WiFiManager
+        from comms.discovery import DiscoveryService
+        from comms.tcp_server import TcpControlServer
+
+        if config.subsystem_enabled("communication", "wifi"):
+            wifi = WiFiManager(secrets, on_reconnect_cb=_on_wifi_reconnect)
+            log.info("BOOT", "WiFi component enabled")
+        else:
+            log.warn("BOOT", "WiFi component disabled")
+
+        if config.subsystem_enabled("communication", "discovery") and wifi is not None:
+            discovery = DiscoveryService(controller, wifi)
+            discovery_ref[0] = discovery
+            log.info("BOOT", "Discovery component enabled")
+        else:
+            log.warn("BOOT", "Discovery component disabled (or WiFi unavailable)")
+
+        if config.subsystem_enabled("communication", "tcp"):
+            tcp_server = TcpControlServer(controller, secrets, discovery=discovery)
+            log.info("BOOT", "TCP control server component enabled")
+        else:
+            log.warn("BOOT", "TCP control server component disabled")
+    else:
+        log.warn("BOOT", "Communication subsystem disabled")
+
+    # AI subsystem ------------------------------------------------------------
+    colab = None
+    if config.subsystem_enabled("ai", "colab") and wifi is not None:
+        from comms.colab_client import ColabClient
+        colab = ColabClient(controller, wifi, secrets)
+        log.info("BOOT", "Colab AI client component enabled")
+    else:
+        log.warn("BOOT", "Colab AI client disabled (or WiFi unavailable)")
 
     await controller.startup_attach_sequence()
 
-    tasks = [
-        asyncio.create_task(controller.run_control_loop()),
-        asyncio.create_task(wifi.run()),
-        asyncio.create_task(discovery.run()),
-        asyncio.create_task(tcp_server.run()),
-        asyncio.create_task(_sync_wifi_rssi(controller, wifi)),
-        asyncio.create_task(_status_led_task(led, controller, wifi)),
-    ]
-    if colab.enabled:
+    # Build cooperative task list ---------------------------------------------
+    tasks = [asyncio.create_task(controller.run_control_loop())]
+
+    if wifi is not None:
+        tasks.append(asyncio.create_task(wifi.run()))
+    if discovery is not None:
+        tasks.append(asyncio.create_task(discovery.run()))
+    if tcp_server is not None:
+        tasks.append(asyncio.create_task(tcp_server.run()))
+    if wifi is not None:
+        tasks.append(asyncio.create_task(_sync_wifi_rssi(controller, wifi)))
+    if config.subsystem_enabled("system", "status_led"):
+        tasks.append(asyncio.create_task(_status_led_task(led, controller, wifi)))
+    if colab is not None and colab.enabled:
         tasks.append(asyncio.create_task(colab.run()))
 
+    log.info("BOOT", "Starting %d cooperative tasks" % len(tasks))
     await asyncio.gather(*tasks)
 
 
