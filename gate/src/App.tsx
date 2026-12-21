@@ -27,6 +27,8 @@ import {
   ShieldCheck,
   Signal,
   Square,
+  Sun,
+  Moon,
   Unplug,
   Wifi,
   X,
@@ -51,6 +53,18 @@ function timeLabel(value?: number | string) {
 function numberOr(value: unknown, fallback = 0) {
   const valueNumber = Number(value);
   return Number.isFinite(valueNumber) ? valueNumber : fallback;
+}
+
+type Theme = "light" | "dark";
+
+function initialTheme(): Theme {
+  try {
+    const saved = window.localStorage.getItem("pneumonic-theme");
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // Local storage can be unavailable in constrained webviews.
+  }
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 function useDeviceEvents(onMessage: (message: JsonMap) => void, onConnection: (connection: Connection & { reason?: string }) => void) {
@@ -103,6 +117,16 @@ function App() {
   const [manualHold, setManualHold] = useState(false);
   const pressureHistory = useRef<number[]>([]);
   const [history, setHistory] = useState<number[]>([]);
+  const [theme, setTheme] = useState<Theme>(initialTheme);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem("pneumonic-theme", theme);
+    } catch {
+      // The visual theme still applies for this session.
+    }
+  }, [theme]);
 
   const addEvent = useCallback((kind: string, title: string, detail = "", tone = "neutral", ts?: number) => {
     setEvents((previous) => [
@@ -367,7 +391,7 @@ function App() {
       <main className="main-content">
         <header className="topbar">
           <div className="breadcrumb"><span>Workspace</span><ChevronRight size={14} /><strong>{activeTab}</strong></div>
-          <div className="topbar-actions"><div className={`connection-pill ${connection.connected ? "is-online" : ""}`}><span className="online-dot" />{statusLabel}</div><button className="icon-button" aria-label={connection.connected ? "Refresh device state" : "Refresh device discovery"} onClick={() => connection.connected ? void send("get_state") : void discover()} disabled={busy === "discover" || commandBusy}><RefreshCw size={16} className={busy === "discover" ? "spin" : ""} /></button></div>
+          <div className="topbar-actions"><div className={`connection-pill ${connection.connected ? "is-online" : ""}`}><span className="online-dot" />{statusLabel}</div><button className="icon-button" aria-label={connection.connected ? "Refresh device state" : "Refresh device discovery"} onClick={() => connection.connected ? void send("get_state") : void discover()} disabled={busy === "discover" || commandBusy}><RefreshCw size={16} className={busy === "discover" ? "spin" : ""} /></button><button className="icon-button" aria-label={`Switch to ${theme === "light" ? "dark" : "light"} reading mode`} title={`Switch to ${theme === "light" ? "dark" : "light"} reading mode`} onClick={() => setTheme((current) => current === "light" ? "dark" : "light")}>{theme === "light" ? <Moon size={16} /> : <Sun size={16} />}</button></div>
         </header>
 
         <div className="page-wrap">
@@ -387,7 +411,7 @@ function App() {
             </section>
 
             <section className="dashboard-grid">
-              <article className="panel chart-panel"><div className="panel-title-row"><div><div className="eyebrow small-eyebrow">SENSOR HISTORY</div><h2>Pressure over time</h2></div><span className="chart-period"><span className="online-dot" /> Live · 15 Hz</span></div><div className="chart-wrap"><div className="chart-y-labels"><span>38</span><span>25</span><span>12</span><span>0</span></div><svg className="pressure-chart" viewBox="0 0 220 84" preserveAspectRatio="none" role="img" aria-label="Recent vacuum pressure samples"><defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#8d9b70" stopOpacity=".27" /><stop offset="100%" stopColor="#8d9b70" stopOpacity="0" /></linearGradient></defs><path d={`M 0,84 L ${points} L 220,84 Z`} fill="url(#chartFill)" /><polyline points={points} fill="none" stroke="#78845f" strokeWidth="1.7" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" /></svg></div><div className="chart-x-labels"><span>Recent</span><span>Pressure reading</span><span>Now</span></div><div className="chart-foot"><span><span className="legend-line" /> Vacuum pressure</span><span>{history.length ? `${history.length} samples received` : "Waiting for first sample"}</span></div></article>
+              <article className="panel chart-panel"><div className="panel-title-row"><div><div className="eyebrow small-eyebrow">SENSOR HISTORY</div><h2>Pressure over time</h2></div><span className="chart-period"><span className="online-dot" /> Live · 15 Hz</span></div><div className="chart-wrap"><div className="chart-y-labels"><span>38</span><span>25</span><span>12</span><span>0</span></div><svg className="pressure-chart" viewBox="0 0 220 84" preserveAspectRatio="none" role="img" aria-label="Recent vacuum pressure samples"><defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--copper)" stopOpacity=".27" /><stop offset="100%" stopColor="var(--copper)" stopOpacity="0" /></linearGradient></defs><path d={`M 0,84 L ${points} L 220,84 Z`} fill="url(#chartFill)" /><polyline points={points} fill="none" stroke="var(--copper)" strokeWidth="1.7" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" /></svg></div><div className="chart-x-labels"><span>Recent</span><span>Pressure reading</span><span>Now</span></div><div className="chart-foot"><span><span className="legend-line" /> Vacuum pressure</span><span>{history.length ? `${history.length} samples received` : "Waiting for first sample"}</span></div></article>
 
               <article className="panel mode-panel"><div className="panel-title-row"><div><div className="eyebrow small-eyebrow">CONTROL STATE</div><h2>Choose a mode</h2></div><span className="lock-note"><ShieldCheck size={14} /> Device-validated</span></div><p className="panel-description">Switching modes eases motion to a stop first.</p><div className="mode-selectors">{[{ label: "Idle", value: "IDLE", icon: Pause, desc: "Safe and still" }, { label: "Manual", value: "MANUAL", icon: Hand, desc: "Hold to move" }, { label: "Auto", value: "AUTO", icon: Bot, desc: "Run a sequence" }].map(({ label, value, icon: Icon, desc }) => <button key={value} className={`mode-option ${mode === value ? "current" : ""}`} onClick={() => void setOperatingMode(value)} disabled={!canControl || commandBusy}><span className="mode-option-icon"><Icon size={17} /></span><span><b>{label}</b><small>{desc}</small></span>{mode === value && <Check size={15} className="mode-check" />}</button>)}</div><div className="panel-status"><span className="status-leaf"><ShieldCheck size={15} /></span><span><b>{canControl ? "Control link is ready" : connection.connected ? "Observer session" : "Waiting for a device"}</b><small>{canControl ? "Commands are checked by the gripper before acting." : connection.connected ? "Request control when the current operator is idle." : "Discover a nearby gripper or enter its address."}</small></span></div><div className="quick-stop-row"><button disabled={!canControl || commandBusy} onClick={() => void send("stop")}><Square size={13} /> Stop motion</button><button disabled={!canControl || commandBusy} onClick={() => void send("cancel")}><X size={13} /> Cancel auto queue</button></div></article>
             </section>

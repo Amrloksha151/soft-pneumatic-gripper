@@ -13,6 +13,8 @@ Pneumonic Gate is the Tauri desktop operator console for the GATE pneumatic grip
 - Stop, cancel, reset, and an always-visible emergency-stop action.
 - A pressure history view and subsystem/device state indicators.
 
+The interface uses a bundled Spectral/Work Sans type system and an ink-on-parchment visual language: warm editorial grays, hairline rules, terracotta accents, and a dark “night reading” theme. Both themes are available from the top-right theme control, and the initial theme follows the operating system preference.
+
 The firmware remains responsible for validating commands and enforcing hardware limits. The desktop app does not run image inference yet; automatic mode currently sends operator-entered pose and grip targets.
 
 ## Development
