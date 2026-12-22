@@ -83,13 +83,15 @@ Client sends:
 {"proto":1,"type":"auth_response","id":"1","ts":100,"payload":{"digest":"<64-char-hex>"}}\n
 ```
 
-### Step 3 — server replies `auth_ok` (or `error: AUTH_FAILED` after a 1.5 s delay)
+### Step 3 - server replies `auth_ok` (or `error: AUTH_FAILED` / `BUSY` after a 1.5 s delay)
 
 ```json
 {"proto":1,"type":"auth_ok","id":"1","ts":15045,"payload":{"role":"controller","state":"IDLE","mode":"NONE","queue_len":0}}\n
 ```
 
-- If another active controller is connected, `role` is `"observer"` (read-only telemetry). Send `take_control` to request ownership once the current controller disconnects or goes idle.
+- **One concurrent TCP session (hard cap).** A second live connection is rejected before auth with `error` code `BUSY` and closed. After the active session disconnects, a client may reconnect (unlimited reconnects).
+- The accepted session is the controller (`role: "controller"`). `observer` role is reserved for safety/future use; normal operation has no second session.
+- `take_control` is effectively self-only under the cap (or recovery of a dead controller slot). `estop` remains accepted from any authenticated session.
 
 ---
 

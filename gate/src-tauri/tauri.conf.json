@@ -13,12 +13,12 @@
     "windows": [
       {
         "title": "Pneumonic Gate",
-        "width": 800,
+        "width": 960,
         "height": 600
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
     }
   },
   "bundle": {

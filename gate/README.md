@@ -17,6 +17,25 @@ The interface uses a bundled Spectral/Work Sans type system and an ink-on-parchm
 
 The firmware remains responsible for validating commands and enforcing hardware limits. The desktop app does not run image inference yet; automatic mode currently sends operator-entered pose and grip targets.
 
+## DualSense controller
+
+A DualSense controller connected by USB or Bluetooth is polled by the desktop app through `gilrs`. The **Controls** view shows whether a controller is detected and lets you explicitly activate or pause it. Press **R3** on the controller to toggle it as well. Controller commands are ignored until activation, and motion requires an active `controller` session with **L1** held.
+
+Mapping:
+
+- **L1** — deadman; hold for jog, release to stop.
+- **Left stick / right stick** — jog `J1`/`J2` and `J3`/`J4`. Holding a stick repeats bounded jog commands.
+- **R2 / L2** — vacuum on / vent.
+- **Cross / Circle** — AUTO move to the console's current joint targets / home.
+- **Square / Triangle** — grip at the console's vacuum target / vent the gripper.
+- **Create / Options** — MANUAL / IDLE and stop.
+- **L3 / R3** — reset / toggle controller.
+- **Mute** — ESTOP when the platform exposes it as an extra controller button; the visible app ESTOP remains available regardless.
+
+Releasing a stick, releasing L1, pausing the controller, losing window focus, disconnecting the device, or entering a fault sends zero jog and vacuum-off commands. The firmware then ramps velocity to zero and leaves positional joints at the pose already reached; Pneumonic Gate does not send `home` on release. J3 is a continuous servo with an estimated angle, so its absolute pose is approximate. The app stops J3 after 7.5 seconds of continuous jog; center the stick to reset that hold limit before the firmware's 8-second limit can fault.
+
+Observer sessions stay read-only except for safety actions. ESTOP is accepted from any authenticated session.
+
 ## Development
 
 - **Desktop:** Tauri v2 and Rust

@@ -9,7 +9,6 @@ comms/discovery.py - Non-blocking UDP discovery & beacon service (port 47800).
 """
 
 import json
-import time
 import config
 from logger import get_logger
 
@@ -24,8 +23,9 @@ except ImportError:
     import usocket as socket
 
 
-def _ticks_ms():
-    return time.ticks_ms() if hasattr(time, "ticks_ms") else int(time.monotonic() * 1000)
+from hal.timebase import ticks_add, ticks_diff, ticks_ms
+
+_ticks_ms = ticks_ms
 
 
 class DiscoveryService:
@@ -36,12 +36,12 @@ class DiscoveryService:
         self.controller = controller
         self.wifi = wifi
         self._sock = None
-        self._fast_until_ms = _ticks_ms() + config.BEACON_FAST_WINDOW_S * 1000
+        self._fast_until_ms = ticks_add(_ticks_ms(), config.BEACON_FAST_WINDOW_S * 1000)
         self._last_beacon_ms = 0
 
     def trigger_fast_beacons(self):
         """Enter 2 s fast-beacon burst for 30 s (on boot, disconnect, or WiFi IP change)."""
-        self._fast_until_ms = _ticks_ms() + config.BEACON_FAST_WINDOW_S * 1000
+        self._fast_until_ms = ticks_add(_ticks_ms(), config.BEACON_FAST_WINDOW_S * 1000)
         self._last_beacon_ms = 0
 
     def _build_beacon_bytes(self):
@@ -112,12 +112,12 @@ class DiscoveryService:
             if self.wifi.connected:
                 if self.controller.client_connected:
                     interval_ms = config.BEACON_CONNECTED_INTERVAL_S * 1000
-                elif now_ms < self._fast_until_ms:
+                elif ticks_diff(now_ms, self._fast_until_ms) < 0:
                     interval_ms = config.BEACON_FAST_INTERVAL_S * 1000
                 else:
                     interval_ms = config.BEACON_INTERVAL_S * 1000
 
-                if (now_ms - self._last_beacon_ms) >= interval_ms:
+                if ticks_diff(now_ms, self._last_beacon_ms) >= interval_ms:
                     self._send_beacon()
                     self._last_beacon_ms = now_ms
 

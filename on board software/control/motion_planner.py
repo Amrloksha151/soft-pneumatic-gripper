@@ -84,6 +84,14 @@ class MotionPlanner:
         for j in self.cfg.JOINT_NAMES:
             self._prof[j]["active"] = False
 
+    def halt_immediately(self):
+        """Drop all motion intent at the current pose (fault/estop freeze)."""
+        self.clear_manual_inputs()
+        self.cancel_auto_profiles()
+        for j in self.cfg.JOINT_NAMES:
+            self.vel[j] = 0.0
+        self.j3_continuous_ms = 0
+
     def set_manual_jog(self, joint, value, rate_scale=1.0, precision=False):
         """Apply deadzone + response curve and queue manual velocity intent."""
         shaped = apply_manual_curve(

@@ -182,6 +182,8 @@ controller.telemetry["subsystems"]               # reported to clients
 
 > `secrets.py` is only required when communication or AI is enabled — pure-hardware and host tests run without it. `SUBSYSTEMS` is read at startup, so restart the board after changing flags.
 
+> **Pressure model:** this prototype's pump pushes air into a closed gripper, like inflating a thick balloon. Protocol names still say “vacuum” for compatibility; a seal loss means pressure dropped while the object was still held, so the pump stops and the valve stays closed.
+
 ---
 
 ## 3. Fault vs. offline behavior

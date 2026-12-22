@@ -53,7 +53,7 @@ class TestSafetyGuard(unittest.TestCase):
             pressure_stale=False,
             load_kg=0.2,
             load_stale=False,
-            pump_active=True,
+            pressure_required=True,
         )
         self.assertEqual(code, "OVER_VACUUM")
 
@@ -62,9 +62,20 @@ class TestSafetyGuard(unittest.TestCase):
             pressure_stale=False,
             load_kg=config.LOADCELL_OVERLOAD_KG,
             load_stale=False,
-            pump_active=False,
+            pressure_required=False,
         )
         self.assertEqual(code, "LOAD_OVERLOAD")
+
+    def test_stale_pressure_faults_while_holding_with_zero_duty(self):
+        # A held object still needs a valid pressure reading even with the pump idle.
+        code, _ = self.safety.check_sensors_and_vacuum(
+            pressure_kpa=20.0,
+            pressure_stale=True,
+            load_kg=0.2,
+            load_stale=False,
+            pressure_required=True,
+        )
+        self.assertEqual(code, "PRESSURE_SENSOR_FAIL")
 
     def test_j3_limits_and_max_continuous_run(self):
         spd, fault = self.safety.enforce_j3_limits(

@@ -13,6 +13,7 @@ import {
   Compass,
   DoorOpen,
   Gauge,
+  Gamepad2,
   Hand,
   HeartPulse,
   Home,
@@ -38,9 +39,29 @@ import "./App.css";
 type JsonMap = Record<string, any>;
 type Device = { ip: string; port?: number; name?: string; state?: string; mode?: string };
 type Connection = { connected: boolean; address?: string; name?: string; role?: string; state?: string; mode?: string };
+type ControllerStatus = {
+  connected: boolean;
+  enabled: boolean;
+  deadman: boolean;
+  name?: string;
+  status: string;
+  activeJoint?: string | null;
+  role?: string;
+};
 type LogItem = { key: string; kind: string; title: string; detail: string; time: string; tone: string };
 
 const emptyConnection: Connection = { connected: false };
+const emptyController: ControllerStatus = { connected: false, enabled: false, deadman: false, status: "Waiting for controller" };
+const controllerMappings = [
+  ["L1", "Hold to jog · release to hold the reached pose"],
+  ["Sticks", "Left: J1 / J2 · Right: J3 / J4"],
+  ["R2 / L2", "Vacuum on / vent"],
+  ["Cross · Circle", "AUTO move · Home"],
+  ["Square · Triangle", "Grip · Release vacuum"],
+  ["Create · Options", "MANUAL · IDLE / stop"],
+  ["L3 · R3", "Reset · Toggle controller"],
+  ["Mute / extra", "ESTOP where the button is exposed"],
+];
 const jointDefaults = { J1: "90", J2: "90", J3: "0", J4: "90" };
 
 function timeLabel(value?: number | string) {
@@ -113,11 +134,13 @@ function App() {
   const [targetVacuum, setTargetVacuum] = useState("25");
   const [events, setEvents] = useState<LogItem[]>([]);
   const [lastAck, setLastAck] = useState("");
+  const [lastAckTone, setLastAckTone] = useState<"success" | "danger">("success");
   const [commandBusy, setCommandBusy] = useState(false);
   const [manualHold, setManualHold] = useState(false);
   const pressureHistory = useRef<number[]>([]);
   const [history, setHistory] = useState<number[]>([]);
   const [theme, setTheme] = useState<Theme>(initialTheme);
+  const [controller, setController] = useState<ControllerStatus>(emptyController);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -154,12 +177,18 @@ function App() {
     if (type === "ack") {
       if (payload.status === "controller") setRole("controller");
       setLastAck(payload.detail || payload.status || "Command accepted");
+      setLastAckTone("success");
       addEvent("command", "Command accepted", payload.detail || payload.status || "", "success", packet.ts);
       return;
     }
     if (type === "error") {
       const detail = `${payload.code ?? "DEVICE_ERROR"} · ${payload.message ?? "The device rejected the command."}`;
       setLastAck(detail);
+      setLastAckTone("danger");
+      if (payload.code === "READ_ONLY" || payload.code === "CONTROL_LOCKED") {
+        setRole("observer");
+        setManualHold(false);
+      }
       addEvent("error", "Device rejected a command", detail, "danger", packet.ts);
       return;
     }
@@ -167,7 +196,12 @@ function App() {
       const eventName = payload.event ?? payload.payload?.event ?? "Device event";
       const data = payload.data ?? payload.payload ?? {};
       const detail = data.message ?? data.reason ?? data.id ?? "";
-      const tone = ["fault", "estop", "cmd_failed", "grip_timeout", "seal_lost"].includes(eventName) ? "danger" : "success";
+      const demoted = eventName === "role_changed" && data.role === "observer";
+      if (demoted) {
+        setRole("observer");
+        setManualHold(false);
+      }
+      const tone = demoted || ["fault", "estop", "cmd_failed", "grip_timeout", "seal_lost"].includes(eventName) ? "danger" : "success";
       addEvent(type === "offline_event" ? "offline" : "event", eventName.replaceAll("_", " "), String(detail), tone, payload.ts ?? packet.ts);
     }
   }, [addEvent]);
@@ -182,6 +216,9 @@ function App() {
       setRole("observer");
       setManualHold(false);
       setMode("NONE");
+      setTelemetry({});
+      setHistory([]);
+      pressureHistory.current = [];
       if (next.reason) addEvent("connection", "Device disconnected", next.reason, "warning");
     }
   }, [addEvent]);
@@ -195,7 +232,41 @@ function App() {
         setRole(info.role ?? "observer");
       }
     }).catch(() => undefined);
+    void invoke<ControllerStatus>("controller_status").then(setController).catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void listen<ControllerStatus>("controller://status", (event) => setController(event.payload))
+      .then((stop) => { if (cancelled) stop(); else unlisten = stop; })
+      .catch(() => undefined);
+    return () => { cancelled = true; unlisten?.(); };
+  }, []);
+
+  useEffect(() => {
+    const targets = Object.fromEntries(Object.entries(joints).map(([joint, value]) => [joint, Number(value)]));
+    const vacuumKpa = Number(targetVacuum);
+    if (Object.values(targets).some((value) => !Number.isFinite(value)) || !Number.isFinite(vacuumKpa)) return;
+    void invoke("sync_controller_settings", { targets, vacuumKpa }).catch(() => undefined);
+  }, [joints, targetVacuum]);
+
+  useEffect(() => {
+    const pause = () => {
+      if (controller.enabled || controller.deadman || manualHold) {
+        void invoke("controller_pause", { reason: "Window lost focus — pose held" }).catch(() => undefined);
+      }
+    };
+    window.addEventListener("blur", pause);
+    return () => window.removeEventListener("blur", pause);
+  }, [controller.enabled, controller.deadman, manualHold]);
+
+  useEffect(() => {
+    const faulted = telemetry.state === "FAULT" || telemetry.state === "ESTOP";
+    if (faulted && (controller.enabled || controller.deadman)) {
+      void invoke("controller_pause", { reason: "Device fault — pose held" }).catch(() => undefined);
+    }
+  }, [telemetry.state, controller.enabled, controller.deadman]);
 
   const send = useCallback(async (type: string, payload: JsonMap = {}) => {
     try {
@@ -205,6 +276,8 @@ function App() {
       return true;
     } catch (error) {
       setMessage(String(error));
+      setLastAck(String(error));
+      setLastAckTone("danger");
       addEvent("error", "Command could not be sent", String(error), "danger");
       return false;
     } finally {
@@ -274,6 +347,15 @@ function App() {
     }
   };
 
+  const toggleController = async () => {
+    try {
+      const next = await invoke<ControllerStatus>("set_controller_enabled", { enabled: !controller.enabled });
+      setController(next);
+    } catch (error) {
+      setMessage(String(error));
+    }
+  };
+
   const takeControl = async () => {
     await send("take_control");
   };
@@ -329,6 +411,8 @@ function App() {
   };
 
   const statusLabel = isFault ? telemetry.state : connection.connected ? "Connected" : "Offline";
+  const controllerLabel = !controller.connected ? "No controller" : !connection.connected ? "No device" : !controller.enabled ? "Inactive" : controller.deadman ? "Deadman held" : "Hold L1";
+  const controllerLive = controller.connected && controller.enabled && connection.connected && role === "controller";
   const recentEvents = events.slice(0, 5);
 
   return (
@@ -422,7 +506,7 @@ function App() {
 
           {activeTab === "Controls" && <section className="controls-view"><div className="view-heading"><div className="eyebrow"><span className="eyebrow-line" /> MOTION & GRIP</div><h1>Careful hands,<br /><em>clear intentions.</em></h1><p>Commands are validated by the gripper before they reach the hardware. Choose one action at a time.</p></div><div className="controls-columns"><article className="panel control-panel"><div className="control-panel-heading"><span className="metric-icon sage-icon"><MoveHorizontal size={18} /></span><div><div className="eyebrow small-eyebrow">MANUAL MODE</div><h2>Jog a joint</h2></div><span className={`required-mode ${mode === "MANUAL" ? "ready" : ""}`}>{mode === "MANUAL" ? "Ready" : "Select Manual"}</span></div><p className="panel-description">Press and hold an arrow to move. Releasing the button sends a zero command.</p><label className="field-label" htmlFor="joint-select">Joint</label><select id="joint-select" value={selectedJoint} onChange={(event) => setSelectedJoint(event.target.value)}><option>J1</option><option>J2</option><option>J3</option><option>J4</option></select><div className="jog-pad"><span className="jog-axis-label">{selectedJoint} · CONTINUOUS JOG</span><button aria-label={`Jog ${selectedJoint} positive`} disabled={!canControl || mode !== "MANUAL"} onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); void send("jog", { joint: selectedJoint, value: 0.65, rate_scale: 0.5, precision: true }); }} onPointerUp={() => void send("jog", { joint: selectedJoint, value: 0, rate_scale: 0.5, precision: true })} onPointerCancel={() => void send("jog", { joint: selectedJoint, value: 0, rate_scale: 0.5, precision: true })}><ArrowUp size={20} /></button><button aria-label={`Jog ${selectedJoint} negative`} disabled={!canControl || mode !== "MANUAL"} onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); void send("jog", { joint: selectedJoint, value: -0.65, rate_scale: 0.5, precision: true }); }} onPointerUp={() => void send("jog", { joint: selectedJoint, value: 0, rate_scale: 0.5, precision: true })} onPointerCancel={() => void send("jog", { joint: selectedJoint, value: 0, rate_scale: 0.5, precision: true })}><ArrowDown size={20} /></button><span className="jog-footnote">Slow precision · 50% rate</span></div><div className="control-divider" /><div className="hold-vacuum-row"><div><b>Manual vacuum</b><small>Hold to run at 70% pump duty.</small></div><button className={`hold-button ${manualHold ? "holding" : ""}`} disabled={!canControl || mode !== "MANUAL"} onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); void holdVacuum(); }} onPointerUp={() => void releaseVacuum()} onPointerCancel={() => void releaseVacuum()}>{manualHold ? <><Pause size={15} /> Holding · release to stop</> : <><Play size={15} /> Press & hold</>}</button></div></article>
 
-              <article className="panel control-panel"><div className="control-panel-heading"><span className="metric-icon clay-icon"><Compass size={18} /></span><div><div className="eyebrow small-eyebrow">AUTO MODE</div><h2>Move the arm</h2></div><span className={`required-mode ${mode === "AUTO" ? "ready" : ""}`}>{mode === "AUTO" ? "Ready" : "Select Auto"}</span></div><p className="panel-description">Set a target pose. The on-board safety guard checks all joint limits.</p><div className="target-grid">{Object.entries(joints).map(([joint, value]) => <label key={joint}><span>{joint}</span><div><input inputMode="decimal" value={value} onChange={(event) => setJoints((current) => ({ ...current, [joint]: event.target.value }))} aria-label={`${joint} target angle`} /><i>°</i></div></label>)}</div><button className="primary-action" disabled={!canControl || mode !== "AUTO" || commandBusy} onClick={() => void moveMulti()}><MoveHorizontal size={16} /> Move to pose <ChevronRight size={15} /></button><button className="secondary-action" disabled={!canControl || mode !== "AUTO" || commandBusy} onClick={() => void send("home")}><Home size={16} /> Return to home</button><div className="control-divider" /><div className="grip-controls"><div><b>Acquire a grip</b><small>Closed-loop vacuum with a 4 second timeout.</small></div><label className="vacuum-input"><input inputMode="decimal" value={targetVacuum} onChange={(event) => setTargetVacuum(event.target.value)} aria-label="Target vacuum in kilopascals" /><span>kPa</span></label></div><button className="primary-action grip-action" disabled={!canControl || mode !== "AUTO" || commandBusy} onClick={() => void grip()}><Hand size={16} /> Grip at target <ChevronRight size={15} /></button><button className="vent-action" disabled={!canControl || mode !== "AUTO" || commandBusy} onClick={() => void send("release", { mode: "vent" })}><DoorOpen size={16} /> Release vacuum</button></article></div><div className="control-note"><ShieldCheck size={18} /><span><b>Safety belongs to the device.</b> Pneumonic Gate displays and sends your intent; the firmware applies configured limits and remains responsible for hardware safety.</span></div></section>}
+              <article className="panel control-panel"><div className="control-panel-heading"><span className="metric-icon clay-icon"><Compass size={18} /></span><div><div className="eyebrow small-eyebrow">AUTO MODE</div><h2>Move the arm</h2></div><span className={`required-mode ${mode === "AUTO" ? "ready" : ""}`}>{mode === "AUTO" ? "Ready" : "Select Auto"}</span></div><p className="panel-description">Set a target pose. The on-board safety guard checks all joint limits.</p><div className="target-grid">{Object.entries(joints).map(([joint, value]) => <label key={joint}><span>{joint}</span><div><input inputMode="decimal" value={value} onChange={(event) => setJoints((current) => ({ ...current, [joint]: event.target.value }))} aria-label={`${joint} target angle`} /><i>°</i></div></label>)}</div><button className="primary-action" disabled={!canControl || mode !== "AUTO" || commandBusy} onClick={() => void moveMulti()}><MoveHorizontal size={16} /> Move to pose <ChevronRight size={15} /></button><button className="secondary-action" disabled={!canControl || mode !== "AUTO" || commandBusy} onClick={() => void send("home")}><Home size={16} /> Return to home</button><div className="control-divider" /><div className="grip-controls"><div><b>Acquire a grip</b><small>Closed-loop vacuum with a 4 second timeout.</small></div><label className="vacuum-input"><input inputMode="decimal" value={targetVacuum} onChange={(event) => setTargetVacuum(event.target.value)} aria-label="Target vacuum in kilopascals" /><span>kPa</span></label></div><button className="primary-action grip-action" disabled={!canControl || mode !== "AUTO" || commandBusy} onClick={() => void grip()}><Hand size={16} /> Grip at target <ChevronRight size={15} /></button><button className="vent-action" disabled={!canControl || mode !== "AUTO" || commandBusy} onClick={() => void send("release", { mode: "vent" })}><DoorOpen size={16} /> Release vacuum</button></article></div><article className="panel controller-panel"><div className="panel-title-row"><div><div className="eyebrow small-eyebrow">HANDHELD INPUT</div><h2>DualSense controller</h2></div><span className={`controller-chip ${controllerLive ? "is-live" : ""}`}><Gamepad2 size={13} /> {controllerLabel}</span></div><div className="controller-body"><div className="controller-summary"><div className={`controller-state ${controllerLive ? "is-live" : ""}`}><span /><b>{controller.name || "No gamepad detected"}</b></div><p>{controller.status}</p><dl><div><dt>Session</dt><dd>{controller.role ?? role}</dd></div><div><dt>Moving</dt><dd>{controller.activeJoint || "None"}</dd></div></dl><button className="controller-activate" onClick={() => void toggleController()} disabled={!controller.connected}>{controller.enabled ? <><Pause size={14} /> Pause controller</> : <><Play size={14} /> Activate controller</>}</button></div><div className="controller-mapping">{controllerMappings.map(([keys, meaning]) => <div className="controller-map-row" key={keys}><kbd>{keys}</kbd><span>{meaning}</span></div>)}<p className="controller-footnote">Release a stick, L1, or window focus to stop jogging at the pose already reached. The gripper still enforces limits and ESTOP.</p></div></div></article><div className="control-note"><ShieldCheck size={18} /><span><b>Safety belongs to the device.</b> Pneumonic Gate displays and sends your intent; the firmware applies configured limits and remains responsible for hardware safety.</span></div></section>}
 
           {activeTab === "Activity" && <section className="activity-view"><div className="view-heading"><div className="eyebrow"><span className="eyebrow-line" /> EVENT LOG</div><h1>Every signal,<br /><em>kept in view.</em></h1><p>Live commands, device events, faults, and buffered events replayed after reconnect.</p></div><div className="panel activity-list-panel"><div className="panel-title-row"><div><div className="eyebrow small-eyebrow">SESSION STREAM</div><h2>Recent activity</h2></div><button className="subtle-action" onClick={() => setEvents([])} disabled={!events.length}>Clear list <X size={14} /></button></div>{events.length ? events.map((item) => <div className="activity-row" key={item.key}><span className={`activity-icon ${item.tone}`}>{item.tone === "danger" ? <AlertTriangle size={16} /> : item.kind === "offline" ? <Wifi size={16} /> : item.kind === "command" ? <Check size={16} /> : <Activity size={16} />}</span><div className="activity-copy"><div><b>{item.title}</b>{item.kind === "offline" && <span className="replay-chip">REPLAYED</span>}</div><small>{item.detail || "No additional details"}</small></div><time>{item.time}</time></div>) : <div className="large-empty"><div><Activity size={21} /></div><h3>Nothing has happened yet</h3><p>Connect to a gripper to see its live activity.</p></div>}</div></section>}
 
@@ -431,7 +515,7 @@ function App() {
       </main>
 
       <button className="estop-float" title="Send emergency stop to the gripper" aria-label="Emergency stop" disabled={!connection.connected} onClick={() => { if (window.confirm("Send emergency stop to the gripper? Motion and the vacuum pump will be stopped.")) void send("estop", { reason: "Operator emergency stop from Pneumonic Gate" }); }}><AlertTriangle size={17} /><span>ESTOP</span></button>
-      {lastAck && <div className="command-toast" role="status"><span className="toast-check"><Check size={13} /></span><span>{lastAck}</span><button aria-label="Dismiss command status" onClick={() => setLastAck("")}><X size={13} /></button></div>}
+      {lastAck && <div className={`command-toast ${lastAckTone}`} role="status"><span className="toast-check">{lastAckTone === "danger" ? <AlertTriangle size={13} /> : <Check size={13} />}</span><span>{lastAck}</span><button aria-label="Dismiss command status" onClick={() => setLastAck("")}><X size={13} /></button></div>}
     </div>
   );
 }

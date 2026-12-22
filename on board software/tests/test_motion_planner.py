@@ -57,6 +57,23 @@ class TestMotionPlanner(unittest.TestCase):
             self.assertLessEqual(self.planner.pos["J1"], config.JOINTS["J1"]["max_deg"])
         self.assertAlmostEqual(self.planner.pos["J1"], config.JOINTS["J1"]["max_deg"], places=2)
 
+    def test_releasing_jog_holds_reached_pose(self):
+        self.planner.pos["J1"] = 90.0
+        self.planner.set_manual_jog("J1", 1.0, rate_scale=1.0, precision=False)
+        for _ in range(20):
+            self.planner.step_manual(0.02)
+        reached = self.planner.pos["J1"]
+        self.assertGreater(reached, 90.0)
+
+        self.planner.clear_manual_inputs()
+        while self.planner.step_ramp_to_halt(0.02):
+            pass
+        held = self.planner.pos["J1"]
+        self.assertAlmostEqual(self.planner.vel["J1"], 0.0, places=4)
+        for _ in range(25):
+            self.planner.step_manual(0.02)
+            self.assertAlmostEqual(self.planner.pos["J1"], held, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -281,16 +281,17 @@ class SafetyGuard:
             return 0.0, "J3_MAX_CONTINUOUS_RUN"
         return s, None
 
-    def check_sensors_and_vacuum(self, pressure_kpa, pressure_stale, load_kg, load_stale, pump_active):
+    def check_sensors_and_vacuum(self, pressure_kpa, pressure_stale, load_kg, load_stale, pressure_required):
         """
-        Evaluate sensor health, vacuum ceiling, and load cell overload.
+        Evaluate sensor health, pressure ceiling, and load cell overload.
+        Pressure is required while pumping, closed-loop holding, or holding an object.
         Returns `(fault_code, fault_msg)` or `(None, None)`.
         """
-        if pressure_stale and pump_active:
-            return "PRESSURE_SENSOR_FAIL", "Pressure sensor stale while pump active"
+        if pressure_stale and pressure_required:
+            return "PRESSURE_SENSOR_FAIL", "Pressure sensor stale while pressure is needed"
         if load_stale:
             return "LOADCELL_SENSOR_FAIL", "Load cell sensor read failed/stale"
-        if pressure_kpa >= self.cfg.PRESSURE_HARD_CUTOFF_KPA and pump_active:
+        if pressure_kpa >= self.cfg.PRESSURE_HARD_CUTOFF_KPA and pressure_required:
             return (
                 "OVER_VACUUM",
                 "Vacuum %.2f kPa reached safety ceiling %.1f kPa"

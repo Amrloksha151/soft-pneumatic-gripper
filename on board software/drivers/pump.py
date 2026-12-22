@@ -9,6 +9,7 @@ average duty-cycle limits.
 import config
 from hal.gpio import DigitalOut
 from hal.pwm import PWMChannel
+from hal.timebase import ticks_add, ticks_diff
 
 
 class VacuumPump:
@@ -63,6 +64,13 @@ class VacuumPump:
         self._pwm.set_duty_u16(0)
         self._run_ms = 0
 
+    def reset_fault_state(self, now_ms):
+        """Clear accumulated duty/run state after a fault; an active cooldown still holds."""
+        self._avg_duty = 0.0
+        self._run_ms = 0
+        if ticks_diff(now_ms, self._cooldown_until_ms) >= 0:
+            self.in_cooldown = False
+
     def update(self, requested_duty, dt_ms, now_ms):
         """
         Update pump PWM with soft-start ramp and duty/runtime safety checks.
@@ -74,7 +82,7 @@ class VacuumPump:
 
         # Cooldown check
         if self.in_cooldown:
-            if now_ms < self._cooldown_until_ms:
+            if ticks_diff(now_ms, self._cooldown_until_ms) < 0:
                 req = 0.0
             else:
                 self.in_cooldown = False
@@ -85,7 +93,7 @@ class VacuumPump:
             self._run_ms += int(dt_ms)
             if self._run_ms >= config.PUMP_MAX_CONTINUOUS_RUN_MS:
                 self.in_cooldown = True
-                self._cooldown_until_ms = now_ms + config.PUMP_COOLDOWN_MS
+                self._cooldown_until_ms = ticks_add(now_ms, config.PUMP_COOLDOWN_MS)
                 req = 0.0
                 self.emergency_off()
                 return 0.0, "PUMP_MAX_RUNTIME"
@@ -108,6 +116,7 @@ class VacuumPump:
         alpha = min(1.0, float(dt_ms) / max(1000.0, float(config.PUMP_DUTY_WINDOW_MS)))
         self._avg_duty = (1.0 - alpha) * self._avg_duty + alpha * self.current_duty
         if self._avg_duty > config.PUMP_MAX_AVG_DUTY:
+            self._avg_duty = 0.0  # clear the fault accumulator so recovery is possible
             self.emergency_off()
             return 0.0, "PUMP_AVG_DUTY_EXCEEDED"
 

@@ -11,11 +11,11 @@ Coordinates:
 """
 
 import gc
-import time
 import config
 from logger import get_logger
 from hal.board import free_memory_bytes, get_pin_id
 from hal.wdt import Watchdog
+from hal.timebase import ticks_add, ticks_diff, ticks_ms, ticks_us
 from drivers.servo import PositionalServo
 from drivers.continuous_servo import ContinuousServo
 from drivers.pump import VacuumPump
@@ -33,16 +33,10 @@ except ImportError:
     import uasyncio as asyncio
 
 
-def _ticks_ms():
-    return time.ticks_ms() if hasattr(time, "ticks_ms") else int(time.monotonic() * 1000)
-
-
-def _ticks_us():
-    return time.ticks_us() if hasattr(time, "ticks_us") else int(time.monotonic() * 1_000_000)
-
-
-def _ticks_diff(a, b):
-    return time.ticks_diff(a, b) if hasattr(time, "ticks_diff") else (a - b)
+# Aliases kept for existing callers; tick helpers live in hal.timebase.
+_ticks_ms = ticks_ms
+_ticks_us = ticks_us
+_ticks_diff = ticks_diff
 
 
 class EventRingBuffer:
@@ -129,6 +123,7 @@ class RobotController:
 
         # Connectivity / deadman / offline tracking
         self.client_connected = False
+        self.any_client_connected = False
         self.last_manual_rx_ms = _ticks_ms()
         self.last_heartbeat_ms = _ticks_ms()
         self.camera_url = config.CAMERA_STREAM_URL
@@ -171,7 +166,7 @@ class RobotController:
 
     def _emit_event(self, event_type, payload):
         ts = self.uptime_ms()
-        if not self.client_connected:
+        if not self.any_client_connected:
             self.events.push(event_type, payload, ts)
         for cb in self._event_listeners:
             try:
@@ -216,12 +211,21 @@ class RobotController:
     # ------------------------------------------------------------------
     # External Command Handlers (validated via SafetyGuard)
     # ------------------------------------------------------------------
+    def _freeze_pose(self):
+        """Freeze motion intent and align the planner with the physical pose."""
+        self.planner.halt_immediately()
+        for j, drv in self.servos.items():
+            if config.JOINTS[j]["kind"] == "continuous":
+                self.planner.pos[j] = drv.estimated_deg
+            else:
+                self.planner.pos[j] = drv.us_to_deg(drv.current_us)
+        self._ramping_to_halt = False
+
     def estop(self, reason="ESTOP command"):
         self.fsm.trigger_estop(reason)
         self._queue.clear()
         self._active_cmd = None
-        self.planner.clear_manual_inputs()
-        self.planner.cancel_auto_profiles()
+        self._freeze_pose()
         self.vacuum.force_off()
         for j, drv in self.servos.items():
             if config.ESTOP_HOLD_POSITION:
@@ -238,8 +242,7 @@ class RobotController:
         changed = self.fsm.trigger_fault(code, message)
         self._queue.clear()
         self._active_cmd = None
-        self.planner.clear_manual_inputs()
-        self.planner.cancel_auto_profiles()
+        self._freeze_pose()
         self.vacuum.force_off()
         for j, drv in self.servos.items():
             if config.JOINTS[j]["kind"] == "continuous":
@@ -254,12 +257,13 @@ class RobotController:
         ok, code, msg = self.fsm.reset(motion_stopped=not self.planner.is_moving())
         if not ok:
             return False, code, msg
-        self.pump.in_cooldown = False
+        if hasattr(self.pump, "reset_fault_state"):
+            self.pump.reset_fault_state(_ticks_ms())
         self.planner.j3_continuous_ms = 0
         for j in config.JOINT_NAMES:
             drv = self.servos[j]
             if hasattr(drv, "attach"):
-                drv.attach()
+                drv.attach()  # attach at the current pulse / estimated pose; no writes
         self._emit_event("reset", {"state": self.fsm.state})
         return True, None, msg
 
@@ -430,12 +434,16 @@ class RobotController:
         # 1. Non-blocking sensor polling
         vac_kpa, vac_stale = self.pressure_sensor.poll(now_ms)
         load_kg, load_stale = self.loadcell.poll(now_ms)
-        pump_active = self.pump.current_duty > 0.01
+        pressure_required = (
+            self.pump.current_duty > 0.01
+            or self.vacuum.mode_closed_loop
+            or self.loadcell.object_detected()
+        )
 
         # 2. Sensor & load safety gate
         if self.fsm.is_operational():
             fcode, fmsg = self.safety.check_sensors_and_vacuum(
-                vac_kpa, vac_stale, load_kg, load_stale, pump_active
+                vac_kpa, vac_stale, load_kg, load_stale, pressure_required
             )
             if fcode is not None:
                 self.trigger_fault(fcode, fmsg)
@@ -508,10 +516,10 @@ class RobotController:
                         self._active_cmd = None
                         self._emit_event("cmd_done", {"id": cid})
                 elif cmd == "wait":
-                    self._wait_until_ms = now_ms + pl["ms"]
+                    self._wait_until_ms = ticks_add(now_ms, pl["ms"])
             else:
                 # Queue empty: apply OFFLINE_POLICY if disconnected
-                if not self.client_connected and config.OFFLINE_POLICY == "park":
+                if not self.any_client_connected and config.OFFLINE_POLICY == "park":
                     park = config.OFFLINE_SAFE_PARK_POSE
                     dist = sum(abs(self.planner.pos[j] - park[j]) for j in park)
                     if dist > 1.0 and not self.planner.is_moving():
@@ -564,9 +572,7 @@ class RobotController:
                 if j3_fault is not None:
                     self.trigger_fault(j3_fault, "J3 continuous run limit exceeded without re-zero")
                     return
-                desired_us = drv.speed_to_us(safe_speed)
-                safe_us = self.safety.clamp_pulse_slew(j, drv.current_us, desired_us)
-                drv.write_us(safe_us, dt_s=dt_s)
+                drv.write_speed(safe_speed, dt_s, now_ms)
                 self.planner.pos[j] = drv.estimated_deg
 
     def _update_telemetry(self, vac_kpa, load_kg, now_ms):

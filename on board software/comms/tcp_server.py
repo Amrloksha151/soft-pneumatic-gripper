@@ -5,17 +5,16 @@ Features:
 - Max line length 512 bytes; drops oversized/malformed lines cleanly.
 - Challenge-response SHA-256(nonce + AUTH_TOKEN) handshake with brute-force
   delay and failure counter. No commands accepted before authentication.
-- Single controlling client at a time; extra authenticated clients receive
-  read-only telemetry. Explicit `take_control` allowed when current controller
-  is disconnected or idle.
+- Hard cap: one current TCP session at a time. A second live connection is
+  rejected before auth with BUSY (reconnect is allowed after disconnect).
 - Application-level heartbeat supervision (missed N heartbeats -> disconnect).
 - Streams telemetry at TELEMETRY_HZ and replays offline events on reconnect.
 """
 
 import os
-import time
 import config
 from logger import get_logger
+from hal.timebase import ticks_add, ticks_diff, ticks_ms
 from comms.protocol import (
     encode_line,
     make_ack,
@@ -35,9 +34,8 @@ try:
 except ImportError:
     binascii = None
 
-
-def _ticks_ms():
-    return time.ticks_ms() if hasattr(time, "ticks_ms") else int(time.monotonic() * 1000)
+EVENT_OUTBOX_MAX = 8
+DRAIN_TIMEOUT_S = 0.2
 
 
 def _random_nonce():
@@ -47,7 +45,19 @@ def _random_nonce():
             return binascii.hexlify(raw).decode("ascii")
     except Exception:
         pass
-    return "%08x%08x" % (_ticks_ms(), id(object()))
+    return "%08x%08x" % (ticks_ms() & 0xFFFFFFFF, id(object()) & 0xFFFFFFFF)
+
+
+def heartbeat_expired(now_ms, last_heartbeat_ms, hb_limit_ms):
+    return ticks_diff(now_ms, last_heartbeat_ms) > hb_limit_ms
+
+
+def can_take_control(current, requester, motion_stopped=True):
+    """Hard single-session cap: takeover only for no/dead/self controller."""
+    if current is None or not current.alive or current is requester:
+        return True
+    # motion_stopped kept for signature stability/future policy; cap disallows live other.
+    return False
 
 
 class ClientSession:
@@ -59,8 +69,9 @@ class ClientSession:
         self.peer = peer
         self.authenticated = False
         self.is_controller = False
-        self.last_rx_ms = _ticks_ms()
+        self.last_rx_ms = ticks_ms()
         self.alive = True
+        self.event_outbox = []
 
 
 class TcpControlServer:
@@ -86,10 +97,9 @@ class TcpControlServer:
         data = encode_line(msg)
         for s in list(self._sessions):
             if s.authenticated and s.alive:
-                try:
-                    s.writer.write(data)
-                except Exception:
-                    s.alive = False
+                if len(s.event_outbox) >= EVENT_OUTBOX_MAX:
+                    del s.event_outbox[0]  # drop oldest to keep control loop unblocked
+                s.event_outbox.append(data)
 
     async def _send(self, session, msg_dict):
         if not session.alive:
@@ -99,6 +109,21 @@ class TcpControlServer:
             await session.writer.drain()
         except Exception:
             session.alive = False
+
+    async def _flush_outbox(self, session):
+        if not session.alive or not session.event_outbox:
+            return
+        pending = session.event_outbox
+        session.event_outbox = []
+        for data in pending:
+            if not session.alive:
+                return
+            try:
+                session.writer.write(data)
+                await asyncio.wait_for(session.writer.drain(), timeout=DRAIN_TIMEOUT_S)
+            except Exception:
+                session.alive = False
+                return
 
     async def _read_line_bounded(self, reader):
         """Read up to newline; drop oversized lines without allocating unbounded memory."""
@@ -139,6 +164,19 @@ class TcpControlServer:
         self._configure_socket(writer)
 
         session = ClientSession(reader, writer, peer)
+        # Hard cap: reject a second live connection before auth.
+        if any(s is not session and s.alive for s in self._sessions):
+            self.log.warn("TCP", "Busy: rejecting second connection from %s" % str(peer))
+            try:
+                await self._send(
+                    session,
+                    make_error("auth", self.controller.uptime_ms(), "BUSY", "Another active session is connected"),
+                )
+            except Exception:
+                pass
+            self._cleanup_session(session)
+            return
+
         self._sessions.append(session)
         self.log.info("TCP", "Client connected: %s" % str(peer))
 
@@ -189,11 +227,11 @@ class TcpControlServer:
 
             self._auth_failures = 0
             session.authenticated = True
-            session.last_rx_ms = _ticks_ms()
+            session.last_rx_ms = ticks_ms()
 
-            # Assign controller role if free, else read-only observer
+            # Hard cap means this is the only live session: make it controller.
             if self._controller_session is None or not self._controller_session.alive:
-                self._grant_controller(session)
+                await self._grant_controller(session)
             else:
                 session.is_controller = False
 
@@ -220,7 +258,7 @@ class TcpControlServer:
                 raw, oversized = await self._read_line_bounded(reader)
                 if raw is None:
                     break
-                session.last_rx_ms = _ticks_ms()
+                session.last_rx_ms = ticks_ms()
                 if oversized:
                     await self._send(
                         session,
@@ -243,14 +281,35 @@ class TcpControlServer:
         finally:
             self._cleanup_session(session)
 
-    def _grant_controller(self, session):
-        if self._controller_session is not None and self._controller_session is not session:
-            self._controller_session.is_controller = False
+    def _touch_controller(self, session, now_ms=None):
+        if session is not self._controller_session or not session.is_controller:
+            return
+        now = ticks_ms() if now_ms is None else now_ms
+        self.controller.last_heartbeat_ms = now
+        if self.controller.fsm.state == self.controller.fsm.MANUAL:
+            self.controller.last_manual_rx_ms = now
+
+    async def _grant_controller(self, session):
+        old = self._controller_session
+        if old is not None and old is not session:
+            old.is_controller = False
+            # shortcut: observer role is unreachable under the hard cap, kept for safety/future use
+            if old.alive:
+                await self._send(
+                    old,
+                    make_message(
+                        "role_changed",
+                        None,
+                        self.controller.uptime_ms(),
+                        {"role": "observer"},
+                    ),
+                )
         session.is_controller = True
         self._controller_session = session
         self.controller.client_connected = True
-        self.controller.last_heartbeat_ms = _ticks_ms()
-        self.controller.last_manual_rx_ms = _ticks_ms()
+        if hasattr(self.controller, "any_client_connected"):
+            self.controller.any_client_connected = True
+        self._touch_controller(session)
 
     async def _replay_offline_events(self, session):
         events = self.controller.events.drain()
@@ -261,14 +320,21 @@ class TcpControlServer:
             )
 
     def _cleanup_session(self, session):
+        was_controller = self._controller_session is session
         session.alive = False
         if session in self._sessions:
             self._sessions.remove(session)
-        if self._controller_session is session:
+        if was_controller:
             self._controller_session = None
             self.controller.on_client_link_lost()
             if self.discovery is not None:
                 self.discovery.trigger_fast_beacons()
+        any_connected = any(s.authenticated and s.alive for s in self._sessions)
+        if hasattr(self.controller, "any_client_connected"):
+            self.controller.any_client_connected = any_connected
+        # Firmware adds any_client_connected; keep client_connected in sync as fallback.
+        if not any_connected and not hasattr(self.controller, "any_client_connected"):
+            self.controller.client_connected = False
         try:
             session.writer.close()
         except Exception:
@@ -280,6 +346,8 @@ class TcpControlServer:
         mid = msg.get("id")
         pl = msg.get("payload", {})
         ts = self.controller.uptime_ms()
+        if session.is_controller:
+            self._touch_controller(session)
 
         # Read-only queries allowed for observers & controller
         if mtype == "get_state":
@@ -287,28 +355,18 @@ class TcpControlServer:
             return
 
         if mtype == "heartbeat":
-            if session.is_controller:
-                self.controller.last_heartbeat_ms = _ticks_ms()
-                if self.controller.fsm.state == self.controller.fsm.MANUAL:
-                    self.controller.last_manual_rx_ms = _ticks_ms()
             await self._send(session, make_ack(mid, ts, "ok"))
             return
 
         if mtype == "take_control":
             cur = self._controller_session
-            can_take = (
-                cur is None
-                or not cur.alive
-                or cur is session
-                or (self.controller.fsm.is_safe_halted() and not self.controller.planner.is_moving())
-            )
-            if not can_take:
+            if not can_take_control(cur, session, motion_stopped=not self.controller.planner.is_moving()):
                 await self._send(
                     session,
                     make_error(mid, ts, "CONTROL_LOCKED", "Another active controller holds lock"),
                 )
                 return
-            self._grant_controller(session)
+            await self._grant_controller(session)
             await self._send(session, make_ack(mid, ts, "controller"))
             await self._replay_offline_events(session)
             return
@@ -328,8 +386,6 @@ class TcpControlServer:
             return
 
         # Control commands from active controller
-        self.controller.last_heartbeat_ms = _ticks_ms()
-
         if mtype == "reset":
             ok, code, detail = self.controller.reset_fault()
         elif mtype == "set_mode":
@@ -359,7 +415,7 @@ class TcpControlServer:
     async def _telemetry_and_keepalive_loop(self):
         period_ms = max(50, int(1000 // config.TELEMETRY_HZ))
         while True:
-            now_ms = _ticks_ms()
+            now_ms = ticks_ms()
 
             # Application-level missed heartbeat check on active controller
             ctrl_s = self._controller_session
@@ -368,11 +424,11 @@ class TcpControlServer:
                     hb_limit = config.MANUAL_DEADMAN_MS * config.TCP_MISSED_HEARTBEATS_LIMIT
                 else:
                     hb_limit = config.TCP_AUTO_HEARTBEAT_TIMEOUT_MS
-                if (now_ms - self.controller.last_heartbeat_ms) > hb_limit:
+                if heartbeat_expired(now_ms, self.controller.last_heartbeat_ms, hb_limit):
                     self.log.warn("TCP", "Controller heartbeat timeout -> closing socket")
                     self._cleanup_session(ctrl_s)
 
-            # Broadcast telemetry at TELEMETRY_HZ to authenticated clients
+            # Broadcast telemetry and flush queued controller events.
             if self._sessions:
                 msg = make_message(
                     "telemetry",
@@ -382,12 +438,15 @@ class TcpControlServer:
                 )
                 line = encode_line(msg)
                 for s in list(self._sessions):
-                    if s.authenticated and s.alive:
-                        try:
-                            s.writer.write(line)
-                            await s.writer.drain()
-                        except Exception:
-                            s.alive = False
+                    if not s.authenticated or not s.alive:
+                        continue
+                    try:
+                        s.writer.write(line)
+                        await asyncio.wait_for(s.writer.drain(), timeout=DRAIN_TIMEOUT_S)
+                    except Exception:
+                        s.alive = False
+                        continue
+                    await self._flush_outbox(s)
 
             await asyncio.sleep_ms(period_ms)
 

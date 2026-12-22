@@ -1,10 +1,13 @@
 """
-control/vacuum_controller.py - Closed-loop vacuum regulation, grip/release
-state tracking, seal-loss detection, and timeout monitoring.
+control/vacuum_controller.py - Closed-loop pressure regulation for the
+positive-pressure (push-to-grip) pump, grip/release state tracking, seal-loss
+detection, and timeout monitoring. ``vacuum`` names are kept for protocol
+compatibility; the pump pushes air into a closed gripper, it does not suck.
 """
 
 import config
 from control.safety import SafetyGuard
+from hal.timebase import ticks_add, ticks_diff
 
 
 class VacuumController:
@@ -67,7 +70,7 @@ class VacuumController:
         if self.pump.has_valve():
             self.pump.set_valve(True)
             if mode == "pulse":
-                self._release_until_ms = now_ms + config.RELEASE_PULSE_MS
+                self._release_until_ms = ticks_add(now_ms, config.RELEASE_PULSE_MS)
                 self.grip_state = self.RELEASING
                 return
         self.grip_state = self.IDLE
@@ -91,7 +94,7 @@ class VacuumController:
         event = None
 
         if self.grip_state == self.RELEASING:
-            if now_ms >= self._release_until_ms:
+            if ticks_diff(now_ms, self._release_until_ms) >= 0:
                 self.pump.set_valve(False)
                 self.grip_state = self.IDLE
             _, fault = self.pump.update(0.0, dt_ms, now_ms)
@@ -109,16 +112,18 @@ class VacuumController:
             if error <= config.VACUUM_HYSTERESIS_KPA:
                 self.grip_state = self.HOLDING
                 event = "grip_acquired"
-            elif (now_ms - self._seek_start_ms) >= self._seek_timeout_ms:
+            elif ticks_diff(now_ms, self._seek_start_ms) >= self._seek_timeout_ms:
                 event = "grip_timeout"
                 self.force_off()
                 return event, None
 
         elif self.grip_state == self.HOLDING:
-            # Seal loss check: object is on load cell, yet vacuum dropped significantly
+            # Seal loss: load cell still sees the object but pressure fell. Stop
+            # pushing at once; keep the valve closed so the object is not dropped.
             if object_held and error > config.VACUUM_SEAL_LOSS_MIN_DROP_KPA:
+                self.force_off()
                 self.grip_state = self.SEAL_LOST
-                event = "seal_lost"
+                return "seal_lost", None
 
         # Hysteresis hold band: coast when above target + hysteresis/2
         if measured_kpa >= (self.target_kpa + 0.5 * config.VACUUM_HYSTERESIS_KPA):

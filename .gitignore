@@ -1,1 +1,4 @@
 .opencode
+__pycache__/
+*.pyc
+on board software/secrets.py
