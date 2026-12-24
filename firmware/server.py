@@ -1,0 +1,98 @@
+"""WebSocket server: one JSON command in, one JSON reply out."""
+import asyncio
+import json
+import time
+
+from microdot import Microdot, send_file
+from microdot.websocket import with_websocket
+from controller import handle_command as handle
+
+import config
+import gripper
+
+app = Microdot()
+clients = set()
+_busy = False
+
+STAT = {
+    "mode": "web",
+    "pc_connected": False
+}
+
+async def disconnect_all():
+    gripper.off()
+    for connection in clients:
+        try:
+            await connection.close()
+        except OSError:
+            pass
+
+# WebSocket endpoints
+@app.route("/ws/control")
+@with_websocket
+async def websocket_control(request, ws):
+    global _busy
+    if _busy:
+        await ws.send(json.dumps({"ok": False, "error": "already in use"}))
+        return
+    _busy = True
+    clients.add(ws)
+    if STAT["mode"] == "web":
+        print("Web client connected")
+        STAT["pc_connected"] = False
+    else:
+        print("PC client connected")
+        STAT["pc_connected"] = True
+    try:
+        while True:
+            text = await asyncio.wait_for(ws.receive(), config.LINK_TIMEOUT_S)
+            await ws.send(json.dumps(handle(text)))
+    except asyncio.TimeoutError:
+        print("PC silent")
+    finally:
+        clients.remove(ws)
+        _busy = False
+        gripper.off()
+        if STAT["mode"] == "web":
+            print("Web client disconnected")
+        else:
+            print("PC client disconnected")
+            STAT["pc_connected"] = False
+
+# WEB Interface
+@app.route("/", methods=["GET"])
+def home(request):
+    if request.method == "GET":
+        return send_file("./web/index.html", content_type="text/html")
+
+# API endpoints
+@app.get("/api/status")
+def status(request):
+    return STAT
+
+@app.post("/api/mode")
+async def switch_mode(request):
+    try:
+        mode = json.loads(request.body)["mode"]
+    except (ValueError, KeyError, TypeError):
+        return {"ok": False, "error": "bad message"}
+    
+    if mode not in ["web", "pc"]:
+        return {"ok": False, "error": "unknown mode"}
+
+    if mode == "pc":
+        if STAT["pc_connected"]:
+            return {"ok": False, "error": "PC already connected"}
+        else:
+            await disconnect_all()
+
+    if mode == "web" and STAT["pc_connected"]:
+        await disconnect_all()
+    
+    STAT["mode"] = mode
+    return {"ok": True, "mode": mode}
+
+@app.post("/api/stop")
+def stop(request):
+    gripper.off()
+    return {"ok": True}, 201

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pneumonic Gripper</title>
+<!-- Tailwind and jQuery load from the internet -->
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script>
+  tailwind.config = { theme: { extend: { fontFamily: {
+    draft: ['"Architects Daughter"', 'cursive'],
+    mono:  ['"IBM Plex Mono"', 'monospace']
+  } } } };
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Architects+Daughter&family=IBM+Plex+Mono:wght@400;700&display=swap">
+<style>
+  /* Drafting paper: fine 8px grid with a heavier line every 40px */
+  body {
+    background-color:#0f4c8a;
+    background-image:
+      linear-gradient(rgba(255,255,255,.14) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.14) 1px, transparent 1px),
+      linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
+    background-size:40px 40px, 40px 40px, 8px 8px, 8px 8px;
+  }
+</style>
+</head>
+<body class="min-h-screen grid place-items-center p-4 font-mono text-sky-50">
+<!-- Drawing sheet with a double border -->
+<main class="w-full max-w-md border-2 border-sky-100 p-1.5 bg-[#0f4c8a]/80">
+ <div class="border border-sky-200/60">
+  <header class="flex items-end justify-between gap-3 border-b border-sky-200/60 p-4">
+    <h1 class="font-draft text-3xl">Pneumonic Gripper</h1>
+    <p id="link" role="status" data-up="false" class="text-sm text-amber-300 data-[up=true]:text-emerald-300">Connecting…</p>
+  </header>
+
+  <!-- Schematic: base, shoulder, elbow, wrist, gripper -->
+  <svg viewBox="0 0 320 170" class="w-full px-4 pt-3 text-sky-100" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+    <path d="M50 160H130M65 160V142H115V160M90 142L80 85L165 40L235 75"/>
+    <path d="M235 75l22 8 14 20-8 10M257 83l-12 22 2 14"/>
+    <g fill="#0f4c8a"><circle cx="90" cy="142" r="9"/><circle cx="80" cy="85" r="9"/><circle cx="165" cy="40" r="9"/><circle cx="235" cy="75" r="9"/></g>
+    <path stroke-dasharray="8 3 2 3" opacity=".6" d="M90 122V168M60 85H100M165 20V60M235 55V95"/>
+    <g class="font-draft" stroke="none" fill="currentColor" font-size="12">
+      <text x="140" y="155">Base</text><text x="24" y="80">Shoulder</text><text x="178" y="32">Elbow</text><text x="232" y="62">Wrist</text><text x="272" y="124">Grip</text>
+    </g>
+  </svg>
+
+  <section class="p-4">
+    <div class="grid grid-cols-2 border border-sky-100" role="group" aria-label="Who controls the arm">
+      <button type="button" data-mode="web" aria-pressed="false" disabled class="py-4 font-bold hover:bg-sky-100/10 aria-pressed:bg-sky-50 aria-pressed:text-[#0f4c8a] disabled:opacity-40 disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">This page</button>
+      <button type="button" data-mode="pc" aria-pressed="false" disabled class="py-4 font-bold hover:bg-sky-100/10 aria-pressed:bg-sky-50 aria-pressed:text-[#0f4c8a] disabled:opacity-40 disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">PC script</button>
+    </div>
+    <p id="info" aria-live="polite" class="my-4 min-h-[3rem] border-l-2 border-dashed border-sky-200/60 pl-3 text-sm"></p>
+
+    <div id="controls" class="hidden border-t border-dashed border-sky-200/60 pt-4" aria-label="Arm controls">
+      <div class="flex items-center justify-between gap-2 text-xs text-sky-200">
+        <p id="ws-info" role="status" aria-live="polite">Arm link: connecting…</p>
+        <p id="telemetry">Base: still · Pump: off</p>
+      </div>
+      <div id="joints" class="mt-3 space-y-2"></div>
+      <div class="mt-4 grid grid-cols-3 gap-2 text-sm font-bold">
+        <button type="button" data-cmd="home" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Home</button>
+        <button type="button" data-cmd="spin" data-speed="-30" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Spin ←</button>
+        <button type="button" data-cmd="spin" data-speed="30" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Spin →</button>
+        <button type="button" data-cmd="grip" data-state="close" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Grip close</button>
+        <button type="button" data-cmd="grip" data-state="open" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Grip open</button>
+        <button type="button" data-cmd="ping" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Ping</button>
+      </div>
+    </div>
+
+    <button type="button" id="stop" class="mt-4 w-full border-2 border-red-200 bg-red-600 py-5 text-xl font-bold text-white shadow-[4px_4px_0_rgba(0,0,0,.35)] active:translate-x-1 active:translate-y-1 active:shadow-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">Stop</button>
+  </section>
+ </div>
+</main>
+
+<!-- Needs internet. For offline use, put jquery.min.js on the board and change this src. -->
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script>
+// ---- Edit these to match your server ----
+const API = {
+  status: "/api/status",  // GET  -> {"mode": "web"|"pc", "pc_connected": true|false}
+  mode:   "/api/mode",    // POST {"mode": "web"|"pc"} -> same shape as status
+  stop:   "/api/stop"     // POST -> any 2xx
+};
+const WS_PATH = "/ws/control";  // JSON commands from controller.py
+const POLL_MS = 1000;
+const PING_MS = 1000;   // server drops silent links after LINK_TIMEOUT_S
+const TIMEOUT_MS = 2500;
+const JOINTS = ["shoulder", "elbow", "wrist"];
+// -----------------------------------------
+
+const state = { online: false, mode: null, pcConnected: false, busy: false, message: "", ws: "down", wsError: "" };
+let version = 0;   // lets us ignore status replies that are older than a mode change
+let socket = null, heartbeat = null, retry = null;
+
+function call(url, data) {
+  return $.ajax({
+    url: url,
+    method: data === undefined ? "GET" : "POST",
+    data: data === undefined ? undefined : JSON.stringify(data),
+    contentType: "application/json",
+    dataType: url === API.stop ? "text" : "json",
+    timeout: TIMEOUT_MS,
+    cache: false
+  });
+}
+
+// The screen is always drawn from `state`
+function render() {
+  $("#link").attr("data-up", state.online).text(state.online ? "Connected" : "No connection to the arm");
+  $("[data-mode]").each(function () {
+    $(this).attr("aria-pressed", $(this).data("mode") === state.mode)
+           .prop("disabled", !state.online || state.busy);
+  });
+  let info = "";
+  if (state.online) {
+    info = state.mode === "pc"
+      ? "The PC script controls the arm. " + (state.pcConnected ? "" : "PC script not connected.")
+      : "This page controls the arm.";
+  }
+  $("#info").text(state.message || info);
+  $("#controls").toggleClass("hidden", state.mode !== "web");
+  $("#ws-info").text(state.ws === "up" ? (state.wsError || "Arm link: live") : "Arm link: connecting…");
+  $("#controls button, #controls input").prop("disabled", state.ws !== "up");
+}
+
+function send(command) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    state.wsError = "Arm link not ready.";
+    render();
+    return;
+  }
+  socket.send(JSON.stringify(command));
+}
+
+function syncAngles(reply) {
+  const angles = reply.angles;
+  JOINTS.forEach(name => {
+    if (angles[name] === undefined) return;
+    const $input = $("#joint-" + name);
+    if (!$input.is(":focus")) {
+      $input.val(angles[name]);
+      $("#val-" + name).text(angles[name] + "°");
+    }
+  });
+  $("#telemetry").text("Base: " + (reply.base_moving ? "moving" : "still") + " · Pump: " + (reply.pump ? "on" : "off"));
+}
+
+function connect() {
+  if (state.mode !== "web" || !state.online || socket) return;
+  clearTimeout(retry);
+  const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + WS_PATH;
+  const ws = new WebSocket(url);
+  socket = ws;
+  state.wsError = "";
+  render();
+  ws.onopen = () => {
+    if (socket !== ws) { ws.close(); return; }
+    state.ws = "up";
+    send({ cmd: "status" });
+    heartbeat = setInterval(() => send({ cmd: "status" }), PING_MS);
+    render();
+  };
+  ws.onmessage = event => {
+    if (socket !== ws) return;
+    let reply;
+    try { reply = JSON.parse(event.data); } catch (e) { return; }
+    state.wsError = reply.ok ? "" : (reply.error + (reply.detail ? ": " + reply.detail : ""));
+    if (reply.angles) syncAngles(reply);
+    render();
+  };
+  ws.onclose = () => {
+    if (socket !== ws) return;
+    socket = null;
+    state.ws = "down";
+    clearInterval(heartbeat);
+    heartbeat = null;
+    if (state.mode === "web") {
+      if (!state.wsError) state.wsError = "Arm link lost. Retrying…";
+      retry = setTimeout(connect, 2000);
+    }
+    render();
+  };
+}
+
+function disconnect() {
+  if (!socket && !heartbeat && !retry) return;
+  clearTimeout(retry);
+  clearInterval(heartbeat);
+  retry = heartbeat = null;
+  const ws = socket;
+  socket = null;
+  state.ws = "down";
+  state.wsError = "";
+  if (ws) ws.close();
+}
+
+function apply(reply) {
+  state.online = true;
+  state.pcConnected = !!reply.pc_connected;
+  if (state.mode === null || reply.mode === "pc") state.mode = reply.mode;
+  if (state.mode === "web") connect(); else disconnect();
+}
+
+function poll() {
+  const asked = version;
+  call(API.status)
+    .done(reply => { if (asked === version) apply(reply); })
+    .fail(() => { if (asked === version) state.online = false; })
+    .always(() => { render(); setTimeout(poll, POLL_MS); });
+}
+
+JOINTS.forEach(name => $("#joints").append(`
+  <div class="grid grid-cols-[4.5rem_1fr_3rem_auto] items-center gap-2 text-sm">
+    <label for="joint-${name}">${name[0].toUpperCase() + name.slice(1)}</label>
+    <input id="joint-${name}" data-joint="${name}" type="range" min="20" max="160" value="90" class="accent-sky-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300">
+    <span id="val-${name}" class="text-right">90°</span>
+    <span class="flex gap-1">
+      <button type="button" data-joint="${name}" data-step="-5" class="border border-sky-100 px-2 hover:bg-sky-100/10 disabled:opacity-40">−</button>
+      <button type="button" data-joint="${name}" data-step="5" class="border border-sky-100 px-2 hover:bg-sky-100/10 disabled:opacity-40">+</button>
+    </span>
+  </div>`));
+
+$("#joints").on("input", "input[data-joint]", function () {
+  $("#val-" + $(this).data("joint")).text($(this).val() + "°");
+});
+$("#joints").on("change", "input[data-joint]", function () {
+  const name = $(this).data("joint");
+  send({ cmd: "move", joints: { [name]: Number($(this).val()) } });
+});
+$("#joints").on("click", "button[data-step]", function () {
+  const name = $(this).data("joint");
+  send({ cmd: "move_by", joints: { [name]: Number($(this).data("step")) } });
+});
+$("[data-cmd]").on("click", function () {
+  const cmd = $(this).data("cmd");
+  const message = { cmd: cmd };
+  if (cmd === "spin") { message.speed = Number($(this).data("speed")); message.ms = 500; }
+  if (cmd === "grip") message.state = $(this).data("state");
+  send(message);
+});
+
+$("[data-mode]").on("click", function () {
+  const mode = $(this).data("mode");
+  if (mode === state.mode) return;
+  version++;
+  const previous = state.mode;
+  state.busy = true;
+  state.mode = mode;
+  state.message = "Switching…";
+  if (mode === "pc") disconnect();
+  render();
+  call(API.mode, { mode: mode })
+    .done(reply => {
+      if (reply.ok === false) { state.mode = previous; state.message = reply.error || "Could not switch."; return; }
+      state.online = true;
+      state.message = "";
+    })
+    .fail(() => { state.mode = previous; state.message = "Could not switch. Check the connection and try again."; })
+    .always(() => {
+      version++;
+      state.busy = false;
+      if (state.mode === "web") connect();
+      render();
+    });
+});
+
+// Stop stays clickable even when the page thinks it is offline
+$("#stop").on("click", function () {
+  state.message = "Stopping…";
+  render();
+  call(API.stop, {})
+    .done(() => { state.message = "Stopped."; })
+    .fail(() => { state.message = "Stop failed. Cut the arm's power."; })
+    .always(() => {
+      render();
+      // A failure stays on screen; success clears after 3 seconds
+      if (state.message === "Stopped.") setTimeout(() => { state.message = ""; render(); }, 3000);
+    });
+});
+
+render();
+poll();
+</script>
+</body>
+</html>
