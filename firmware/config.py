@@ -41,7 +41,7 @@ def servo(pin, **overrides):
 JOINTS = {
     "shoulder": servo(18),
     "elbow": servo(16),
-    "wrist": servo(4),
+    "wrist": servo(7),
 }
 
 # --- Base (continuous 360 servo) ---
