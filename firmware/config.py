@@ -62,8 +62,4 @@ BASE = {
 
 # --- Gripper ---
 PUMP_MAX_ON_S = 20         # pump is forced off after this
-VALVE_OPEN_S = 1           # how long the release valve stays open
-
-# --- Sensors Calibration ---
-CALIBRATION_PRESSURE_KPA = 0
-CALIBRATION_GRAMS = 0 
+VALVE_OPEN_S = 1           # how long the release valve stays open 

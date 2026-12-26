@@ -27,7 +27,7 @@ class HX710B(SampledSensor):
         # DOUT goes LOW when a new conversion is ready
         start = ticks_ms()
         while self.dout.value():
-            if ticks_diff(ticks_ms(), start) > timeout_ms:
+            if timeout_ms <= 0 or ticks_diff(ticks_ms(), start) > timeout_ms:
                 raise OSError("HX710B not ready, check wiring and power")
             sleep_ms(1)
 

@@ -3,15 +3,41 @@ import json
 
 from drivers.hx711 import HX711
 from drivers.hx710b import HX710B
-from config import HX711_DT_PIN, HX711_SCK_PIN, HX710B_OUT_PIN, HX710B_SCK_PIN, CALIBRATION_PRESSURE_KPA, CALIBRATION_GRAMS
+from config import HX711_DT_PIN, HX711_SCK_PIN, HX710B_OUT_PIN, HX710B_SCK_PIN
 
-# protocol name -> (sensor key, driver read method, default reference, unit)
+CALIBRATION_FILE = "calibration.json"
+
+# protocol name -> (sensor key, driver read method, unit)
 CHANNELS = {
-    "force": ("hx711", "read_grams", CALIBRATION_GRAMS, "g"),
-    "pressure": ("hx710b", "read_kpa", CALIBRATION_PRESSURE_KPA, "kPa"),
+    "force": ("hx711", "read_grams", "g"),
+    "pressure": ("hx710b", "read_kpa", "kPa"),
 }
+
+
+def _load_calibration():
+    try:
+        with open(CALIBRATION_FILE) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_calibration(sensors):
+    data = {}
+    for key, sensor in sensors.items():
+        if sensor.scale is not None:
+            data[key] = {"scale": sensor.scale}
+    try:
+        with open(CALIBRATION_FILE, "w") as f:
+            json.dump(data, f)
+    except OSError as error:
+        print("calibration save failed:", error)
+
+
 def init_sensors():
     """Create and tare the fitted sensors. A silent one is left out."""
+    saved = _load_calibration()
     sensors = {}
     for key, driver, dout, sck in (
             ("hx711", HX711, HX711_DT_PIN, HX711_SCK_PIN),
@@ -21,7 +47,10 @@ def init_sensors():
         try:
             sensor = driver(dout, sck)
             sensor.fill()
-            sensor.tare()
+            sensor.tare()  # offset is always fresh at startup
+            scale = saved.get(key, {}).get("scale")
+            if type(scale) in (int, float) and scale != 0:
+                sensor.scale = scale
             sensors[key] = sensor
         except OSError as error:
             print(error)
@@ -59,15 +88,16 @@ def _run(message, sensors):
 
     data, units = {}, {}
     for n in names:
-        key, read, default, unit = CHANNELS[n]
+        key, read, unit = CHANNELS[n]
         sensor = sensors[key]
         if cmd == "tare":
-            sensor.tare()
+            sensor.tare()  # offset stays in memory only
         elif cmd == "calibrate":
-            value = message.get("value", default)
+            value = message.get("value")
             if type(value) not in (int, float) or not value > 0:
-                return _error("out_of_range", "value must be above 0")
+                return _error("out_of_range", "value must be a number above 0")
             sensor.calibrate(value)
+            _save_calibration(sensors)
         else:
             # null means not calibrated yet
             data[n] = getattr(sensor, read)() if sensor.scale else None

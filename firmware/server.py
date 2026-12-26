@@ -5,8 +5,9 @@ import time
 
 from microdot import Microdot, send_file
 from microdot.websocket import with_websocket
-from controller import handle_command as handle
+from controller import handle_command as handle, stop as stop_all
 from sensors import handle_sensor_command, init_sensors
+from display import update_display
 
 import config
 import gripper
@@ -21,8 +22,8 @@ STAT = {
 }
 
 async def disconnect_all():
-    gripper.off()
-    for connection in clients:
+    stop_all()
+    for connection in list(clients):
         try:
             await connection.close()
         except OSError:
@@ -51,9 +52,9 @@ async def websocket_control(request, ws):
     except asyncio.TimeoutError:
         print("PC silent")
     finally:
-        clients.remove(ws)
+        clients.discard(ws)
         _busy = False
-        gripper.off()
+        stop_all()
         if STAT["mode"] == "web":
             print("Web client disconnected")
         else:
@@ -102,9 +103,20 @@ async def switch_mode(request):
         await disconnect_all()
     
     STAT["mode"] = mode
+    await update_display("Mode: {}".format(mode), page_time=0.5)
     return {"ok": True, "mode": mode}
 
 @app.post("/api/stop")
 def stop(request):
-    gripper.off()
+    stop_all()
+    return {"ok": True}, 201
+
+@app.post("/api/update_display")
+async def api_update_display(request):
+    try:
+        text = json.loads(request.body)["text"]
+    except (ValueError, KeyError, TypeError):
+        return {"ok": False, "error": "bad message"}
+    
+    await update_display(text)
     return {"ok": True}, 201

@@ -20,7 +20,10 @@ class SampledSensor:
     def update(self):
         """Take a sample if one is ready. Never waits."""
         if self.dout.value() == 0:
-            self._store(self.read_raw())
+            try:
+                self._store(self.read_raw(timeout_ms=0))
+            except OSError:
+                pass
 
     def fill(self):
         """Blocking: fill the window. For use at boot only."""

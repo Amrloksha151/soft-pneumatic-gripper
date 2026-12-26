@@ -2,3 +2,7 @@
 __pycache__/
 *.pyc
 on board software/secrets.py
+
+# device secrets
+firmware/secrets.py
+firmware/secrets.json

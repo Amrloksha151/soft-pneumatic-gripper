@@ -5,6 +5,8 @@ import network
 import config
 import secrets
 
+from display import update_display
+
 
 async def keep_connected():
     network.hostname(config.HOSTNAME)
@@ -25,10 +27,12 @@ async def keep_connected():
             if not was_connected:
                 print("WiFi up: ws://%s:%d/ws  (or %s.local)"
                       % (wlan.ifconfig()[0], config.PORT, config.HOSTNAME))
+                await update_display("WiFi up...:smile:", page_time=1)
                 was_connected = True
         else:
             was_connected = False
             print("WiFi connecting...")
+            await update_display("WiFi connecting...:sad:", page_time=1)
             try:
                 wlan.disconnect()
                 wlan.connect(secrets.WIFI_SSID, secrets.WIFI_PASSWORD)
