@@ -6,6 +6,7 @@ import time
 from microdot import Microdot, send_file
 from microdot.websocket import with_websocket
 from controller import handle_command as handle
+from sensors import handle_sensor_command, init_sensors
 
 import config
 import gripper
@@ -58,6 +59,17 @@ async def websocket_control(request, ws):
         else:
             print("PC client disconnected")
             STAT["pc_connected"] = False
+
+# Sensors endpoint
+
+sensors = init_sensors()
+
+@app.route("/ws/sensors")
+@with_websocket
+async def websocket_sensors(request, ws):
+    while True:
+        reply = handle_sensor_command(await ws.receive(), sensors)
+        await ws.send(json.dumps(reply))
 
 # WEB Interface
 @app.route("/", methods=["GET"])

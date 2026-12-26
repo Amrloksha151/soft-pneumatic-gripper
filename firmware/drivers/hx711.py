@@ -1,8 +1,10 @@
 from machine import Pin, disable_irq, enable_irq
 from time import sleep_ms, sleep_us, ticks_ms, ticks_diff
 
+from drivers.sampled import SampledSensor
 
-class HX711:
+
+class HX711(SampledSensor):
     # total SCK pulses for each (channel, gain) of the NEXT reading
     _PULSES = {("A", 128): 25, ("B", 32): 26, ("A", 64): 27}
 
@@ -18,6 +20,7 @@ class HX711:
             raise ValueError("use A/128, A/64 or B/32")
         self.pulses = self._PULSES[(channel, gain)]
         self.read_raw()      # this reading applies the new setting
+        self.reset_samples() # old samples used the old gain
 
     def _pulse(self):
         # SCK high for 60 us or more powers the chip down
@@ -47,28 +50,22 @@ class HX711:
             value -= 0x1000000
         return value
 
-    def read_median(self, samples=11):
-        data = sorted(self.read_raw() for _ in range(samples))
-        return data[samples // 2]
-
-    def tare(self):
-        self.offset = self.read_median(21)
-
     def calibrate(self, known_grams):
-        scale = (self.read_median(21) - self.offset) / known_grams
+        scale = (self.read_median() - self.offset) / known_grams
         if scale == 0:
             raise ValueError("reading did not change")
         self.scale = scale
 
-    def read_grams(self, samples=11):
+    def read_grams(self):
         if self.scale is None:
             raise ValueError("calibrate first")
-        return (self.read_median(samples) - self.offset) / self.scale
+        return (self.read_median() - self.offset) / self.scale
 
     def power_down(self):
         self.sck.value(0)
         self.sck.value(1)
         sleep_us(70)
+        self.reset_samples()
 
     def power_up(self):
         self.sck.value(0)

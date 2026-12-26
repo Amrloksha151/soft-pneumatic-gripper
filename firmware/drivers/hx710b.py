@@ -1,13 +1,16 @@
 from machine import Pin, disable_irq, enable_irq
 from time import sleep_ms, sleep_us, ticks_ms, ticks_diff
 
+from drivers.sampled import SampledSensor
 
-class HX710B:
+
+class HX710B(SampledSensor):
     def __init__(self, dout_pin, sck_pin):
         self.dout = Pin(dout_pin, Pin.IN)
         self.sck = Pin(sck_pin, Pin.OUT, value=0)
         self.offset = 0      # raw value at zero pressure
         self.scale = None    # raw counts per kPa (from calibration)
+        self.reset_samples()
 
     def _pulse(self):
         # SCK must not stay high for 60 us or more, or the chip powers down
@@ -38,16 +41,12 @@ class HX710B:
             value -= 0x1000000
         return value
 
-    def read_median(self, samples=11):
-        data = sorted(self.read_raw() for _ in range(samples))
-        return data[samples // 2]
-
-    def tare(self):
-        self.offset = self.read_median(21)
-
     def calibrate(self, known_kpa):
         # apply a known pressure first, then call this
-        self.scale = (self.read_median(21) - self.offset) / known_kpa
+        scale = (self.read_median() - self.offset) / known_kpa
+        if scale == 0:
+            raise ValueError("reading did not change")
+        self.scale = scale
 
     def read_kpa(self):
         if self.scale is None:
