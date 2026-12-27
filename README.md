@@ -1,22 +1,199 @@
-# AI Pneumatic Gripper
+<div align="center">
 
-A planned IoT project for a pneumatic gripper that uses computer vision and AI to estimate an appropriate grip pressure. A Raspberry Pi Pico running MicroPython handles the physical device, while a desktop application provides manual and automatic operating modes.
+# 🦾 Smart Robotic Arm
 
-## Project layout
+**A WiFi-controlled robotic arm with a pneumatic gripper, force and pressure sensing, and AI-assisted fruit handling.**
 
-- [`on board software/`](on%20board%20software/README.md) - MicroPython firmware and the device-side control responsibilities.
-- [`gate/`](gate/README.md) - Desktop control application for connecting to the Pico and selecting operating modes.
-- [`AI/`](AI/README.md) - Model files, model documentation, and related AI assets.
+![Raspberry Pi Pico W](https://img.shields.io/badge/Raspberry_Pi_Pico_W-A22846?style=for-the-badge&logo=raspberrypi&logoColor=white)
+![MicroPython](https://img.shields.io/badge/MicroPython-2B2728?style=for-the-badge&logo=micropython&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![WebSocket](https://img.shields.io/badge/WebSocket-010101?style=for-the-badge&logo=socketdotio&logoColor=white)
+![Microdot](https://img.shields.io/badge/Microdot-4B8BBE?style=for-the-badge)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)
+![jQuery](https://img.shields.io/badge/jQuery-0769AD?style=for-the-badge&logo=jquery&logoColor=white)
+![Pygame](https://img.shields.io/badge/Pygame-3B7D3B?style=for-the-badge)
+![YOLO](https://img.shields.io/badge/YOLO-111F68?style=for-the-badge)
+![Random Forest](https://img.shields.io/badge/Random_Forest-2E7D32?style=for-the-badge)
 
-## Intended workflow
+[PHOTO OF THE COMPLETE PROTOTYPE, ARM AND GRIPPER IN VIEW]
 
-1. The desktop application connects to the Pico and lets the operator select manual or automatic operation.
-2. In manual mode, the operator chooses the requested grip pressure from the desktop application.
-3. In automatic mode, the vision/AI pipeline estimates a suitable pressure and sends a bounded target to the device.
-4. The Pico applies the target through the pneumatic hardware and reports status or faults to the desktop application.
+</div>
 
-The communication method, pressure limits, sensor and valve hardware, model format, and safety thresholds still need to be selected and documented as implementation decisions. The firmware should enforce physical pressure limits independently of desktop or AI commands, and should enter a defined safe state if communication or sensing fails.
+## 📑 Contents
+- [Overview](#-overview)
+- [Hardware](#-hardware)
+- [Modes and usage](#-modes-and-usage)
+- [Communication](#-communication)
+- [Automation](#-automation)
+- [Installation](#-installation)
+- [Credits](#-credits)
 
-## Development status
+## 🔍 Overview
+A Raspberry Pi Pico W runs MicroPython firmware that drives the arm, reads its sensors and serves a web page on the local network. A computer can take over through WebSockets, using a script, a DualShock 4 controller or an AI pipeline.
 
-This repository currently contains project documentation scaffolding. Firmware, desktop software, trained models, hardware specifications, and operating limits have not yet been added.
+```mermaid
+flowchart LR
+    Web[Web page] -->|HTTP| Pico[Pico W]
+    PC[PC script / gamepad / AI] -->|/ws/pc| Pico
+    Client[Any client] <-->|/ws/sensors| Pico
+    Pico --> Arm[Servos and pneumatic gripper]
+    Sensors[Load cell and pressure sensor] --> Pico
+    Pico --> LCD[LCD]
+```
+
+## 🔩 Hardware
+
+| Part | Details | Default GPIO |
+|---|---|---|
+| Base | 360° continuous servo | 4 |
+| Shoulder, elbow, wrist | 180° servos | 5, 6, 7 |
+| Gripper | Pneumatic, 12 V pump through a MOSFET | 15 |
+| Release valve | Optional | not set |
+| Force | Load cell with HX711 | set in `config.py` |
+| Pressure | HX710B sensor | set in `config.py` |
+| Display | I2C character LCD | set in `config.py` |
+
+> [!WARNING]
+> Power the servos and pump from their own supply, never from the Pico, and connect all grounds. A servo may jump on its first move, so keep clear.
+
+[WIRING DIAGRAM]
+
+[CLOSE-UP OF THE PNEUMATIC GRIPPER AND SENSORS]
+
+[PHOTO OF THE LCD SHOWING LIVE DATA]
+
+## 🎮 Modes and usage
+Open `http://robotarm.local` to choose who controls the arm.
+
+| Mode | Who moves the arm |
+|---|---|
+| **Web** (default) | The web interface |
+| **PC** | A script, gamepad or AI pipeline |
+
+Switching modes stops the base and pump. **Stop** works in either mode.
+
+[SCREENSHOT OF THE WEB PAGE IN WEB MODE]
+
+[SCREENSHOT OF THE WEB PAGE IN PC MODE]
+
+### PC console
+```bash
+pip install websockets
+python pc/control.py
+```
+
+[SCREENSHOT OF THE PC CONSOLE WITH SAMPLE COMMANDS]
+
+### DualShock 4
+```bash
+pip install pygame websockets
+python pc/pad_control.py
+```
+
+| Control | Action |
+|---|---|
+| Left stick ↔ / ↕ | Spin base / shoulder |
+| Right stick | Aim base (estimated, no position sensor) |
+| R2 / L2 | Elbow |
+| R1 / L1 | Wrist |
+| Cross / Circle | Close / open gripper |
+| Square (hold) | Precision |
+| Triangle | Home |
+| Options | Stop |
+| Share | Set current base direction as forward |
+
+[PHOTO OR DIAGRAM OF THE CONTROLLER BUTTON LAYOUT]
+
+## 📡 Communication
+Messages are JSON objects, one per WebSocket message. Add an optional `id` and it is returned in the reply.
+
+```json
+{"cmd": "move", "joints": {"elbow": 120}, "speed": 30, "id": 1}
+```
+```json
+{"ok": true, "id": 1}
+```
+
+### Arm: `ws://robotarm.local/ws/pc`
+One client at a time. Send a message at least every 3 seconds, such as `ping`.
+
+| Command | Example | Effect |
+|---|---|---|
+| `ping` | `{"cmd":"ping"}` | Keeps the link alive |
+| `status` | `{"cmd":"status"}` | Mode, angles, base and pump state |
+| `stop` | `{"cmd":"stop"}` | Stops base and pump, joints hold |
+| `move` | `{"cmd":"move","joints":{"elbow":120}}` | Moves to an angle |
+| `move_by` | `{"cmd":"move_by","joints":{"wrist":-10}}` | Moves by a delta |
+| `home` | `{"cmd":"home"}` | Returns joints to home |
+| `spin` | `{"cmd":"spin","speed":20,"ms":300}` | Turns the base for a set time |
+| `grip` | `{"cmd":"grip","state":"close"}` | `close` or `open` |
+
+Movement and grip commands need **PC mode**. Default limits: joints 20–160°, joint speed 1–45°/s, base speed ±30 %, spin time 1–2000 ms. Values outside them are rejected.
+
+### Sensors: `ws://robotarm.local/ws/sensors`
+Open to any client, at any time, in either mode.
+
+| Command | Example | Effect |
+|---|---|---|
+| `ping` | `{"cmd":"ping"}` | Checks the link |
+| `read` | `{"cmd":"read"}` | Reads all, or one with `"sensor"` |
+| `tare` | `{"cmd":"tare","sensor":"force"}` | Zeroes one, or all |
+| `calibrate` | `{"cmd":"calibrate","sensor":"force","value":500}` | Calibrates with a known reference |
+
+```json
+{"ok": true, "data": {"force": 152.4, "pressure": null}, "units": {"force": "g", "pressure": "kPa"}}
+```
+`null` means the sensor is not calibrated.
+
+### Errors
+```json
+{"ok": false, "error": "wrong_mode", "detail": "arm is not in pc mode"}
+```
+`bad_message` · `unknown_command` · `out_of_range` · `wrong_mode` · `no_sensor` · `sensor_error`
+
+### Web page endpoints
+`GET /api/status` · `POST /api/mode` · `POST /api/stop`
+
+## 🤖 Automation
+AI models on the computer work together with an internal algorithm to handle fruit:
+
+1. **YOLO** identifies the fruit type from the camera image.
+2. **Random Forest** models determine the suitable pressure.
+3. The **decision algorithm** chooses how to move the gripper.
+
+```mermaid
+flowchart LR
+    Cam[Camera] --> YOLO --> RF[Random Forest] --> Algo[Decision algorithm] --> Arm
+    Sensors --> Algo
+```
+
+[SCREENSHOT OF YOLO DETECTING FRUIT WITH LABELS]
+
+[PHOTO OR GIF OF THE ARM PICKING UP A FRUIT]
+
+## ⚙️ Installation
+1. Hold **BOOTSEL** while plugging in the Pico W, then copy the [MicroPython `.uf2` firmware](https://micropython.org/download/RPI_PICO_W/) to the drive that appears.
+2. Copy the [Microdot](https://github.com/miguelgrinberg/microdot) files `__init__.py`, `microdot.py`, `websocket.py` and `helpers.py` to `/lib/microdot/` on the board.
+3. Copy `lcd_api.py` and `machine_i2c_lcd.py` to `/lib/`.
+4. Set your 2.4 GHz WiFi name and password in `secrets.py`.
+5. Check pins and physical limits in `config.py`.
+6. Upload the contents of `board/`, including `drivers/` and `www/`, and reset.
+7. Open `http://robotarm.local`, or the IP address printed on the serial console.
+
+> [!NOTE]
+> The web page loads Tailwind, jQuery and fonts online, so the viewing device needs internet access.
+
+> [!CAUTION]
+> There is no authentication. Use it only on a trusted network, and keep `secrets.py` out of Git.
+
+[SCREENSHOT OF THONNY SHOWING THE FILES ON THE BOARD]
+
+## 🙏 Credits
+This project builds on the work of these authors. Thank you.
+
+| Module | Author | Repository |
+|---|---|---|
+| Microdot | Miguel Grinberg ([@miguelgrinberg](https://github.com/miguelgrinberg)) | [miguelgrinberg/microdot](https://github.com/miguelgrinberg/microdot) |
+| `lcd_api.py`, `machine_i2c_lcd.py` | Dave Hylands ([@dhylands](https://github.com/dhylands)) | [dhylands/python_lcd](https://github.com/dhylands/python_lcd) |
+
+Both are MIT-licensed. Their copyright and licence notices remain with their authors.
