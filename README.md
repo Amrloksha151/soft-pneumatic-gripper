@@ -33,8 +33,8 @@ A Raspberry Pi Pico W runs MicroPython firmware that drives the arm, reads its s
 
 ```mermaid
 flowchart LR
-    Web[Web page] -->|HTTP| Pico[Pico W]
-    PC[PC script / gamepad / AI] -->|/ws/control| Pico
+    Web[Web page] -->|web mode| Pico[Pico W]
+    PC[PC script / gamepad / AI] -->|PC mode: /ws/control| Pico
     Client[Any client] <-->|/ws/sensors| Pico
     Pico --> Arm[Servos and pneumatic gripper]
     Sensors[Load cell and pressure sensor] --> Pico
@@ -63,14 +63,14 @@ flowchart LR
 [PHOTO OF THE LCD SHOWING LIVE DATA]
 
 ## 🎮 Modes and usage
-Open `http://robotarm.local` to choose who controls the arm.
+Open `http://gripper.local` to choose who controls the arm.
 
-| Mode | Who moves the arm |
-|---|---|
-| **Web** (default) | The web interface |
-| **PC** | A script, gamepad or AI pipeline |
+| Mode | Who moves the arm | Outside clients on `/ws/control` |
+|---|---|---|
+| **Web** (default) | The web interface | Disconnected |
+| **PC** | A script, gamepad or AI pipeline | Allowed to connect |
 
-Switching modes stops the base and pump. **Stop** works in either mode.
+The arm can be controlled in both modes, but never by both sides at once. Switching modes stops the base and pump, and **Stop** works in either mode. To use the tools below, select **PC** mode first.
 
 [SCREENSHOT OF THE WEB PAGE IN WEB MODE]
 
@@ -114,8 +114,8 @@ Messages are JSON objects, one per WebSocket message. Add an optional `id` and i
 {"ok": true, "id": 1}
 ```
 
-### Arm: `ws://robotarm.local/ws/control`
-One client at a time. Send a message at least every 3 seconds, such as `ping`.
+### Arm: `ws://gripper.local/ws/control`
+Available to outside clients in PC mode, one at a time. The web interface has its own control in web mode. Send a message at least every 3 seconds, such as `ping`.
 
 | Command | Example | Effect |
 |---|---|---|
@@ -128,9 +128,9 @@ One client at a time. Send a message at least every 3 seconds, such as `ping`.
 | `spin` | `{"cmd":"spin","speed":20,"ms":300}` | Turns the base for a set time |
 | `grip` | `{"cmd":"grip","state":"close"}` | `close` or `open` |
 
-Movement and grip commands need **PC mode**. Default limits: joints 20–160°, joint speed 1–45°/s, base speed ±30 %, spin time 1–2000 ms. Values outside them are rejected.
+Switching to web mode disconnects outside clients. Default limits: joints 20–160°, joint speed 1–45°/s, base speed ±30 %, spin time 1–2000 ms. Values outside them are rejected.
 
-### Sensors: `ws://robotarm.local/ws/sensors`
+### Sensors: `ws://gripper.local/ws/sensors`
 Open to any client, at any time, in either mode.
 
 | Command | Example | Effect |
@@ -147,9 +147,9 @@ Open to any client, at any time, in either mode.
 
 ### Errors
 ```json
-{"ok": false, "error": "wrong_mode", "detail": "arm is not in pc mode"}
+{"ok": false, "error": "out_of_range", "detail": "elbow: 20..160"}
 ```
-`bad_message` · `unknown_command` · `out_of_range` · `wrong_mode` · `no_sensor` · `sensor_error`
+`bad_message` · `unknown_command` · `out_of_range` · `no_sensor` · `sensor_error`
 
 ### Web page endpoints
 `GET /api/status` · `POST /api/mode` · `POST /api/stop`
@@ -178,7 +178,7 @@ flowchart LR
 4. Set your 2.4 GHz WiFi name and password in `secrets.py`.
 5. Check pins and physical limits in `config.py`.
 6. Upload the contents of `board/`, including `drivers/` and `www/`, and reset.
-7. Open `http://robotarm.local`, or the IP address printed on the serial console.
+7. Open `http://gripper.local`, or the IP address printed on the serial console.
 
 > [!NOTE]
 > The web page loads Tailwind, jQuery and fonts online, so the viewing device needs internet access.
