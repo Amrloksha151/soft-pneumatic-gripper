@@ -1,16 +1,18 @@
 """WebSocket server: one JSON command in, one JSON reply out."""
 import asyncio
 import json
-import time
 
-from microdot import Microdot, send_file
-from microdot.websocket import with_websocket
+from microdot import Microdot, Request, send_file
+from microdot.websocket import WebSocket, with_websocket
 from controller import handle_command as handle, stop as stop_all
-from sensors import handle_sensor_command, init_sensors
+from sensors import handle_sensor_command
 from display import update_display
 
 import config
 import gripper
+
+Request.max_body_length = 1024
+WebSocket.max_message_length = 1024
 
 app = Microdot()
 clients = set()
@@ -63,14 +65,20 @@ async def websocket_control(request, ws):
 
 # Sensors endpoint
 
-sensors = init_sensors()
+sensors = {}   # filled once by sample_sensors(), after WiFi is up
 
 @app.route("/ws/sensors")
 @with_websocket
 async def websocket_sensors(request, ws):
-    while True:
-        reply = handle_sensor_command(await ws.receive(), sensors)
-        await ws.send(json.dumps(reply))
+    clients.add(ws)
+    try:
+        while True:
+            text = await asyncio.wait_for(ws.receive(), config.LINK_TIMEOUT_S)
+            await ws.send(json.dumps(handle_sensor_command(text, sensors)))
+    except asyncio.TimeoutError:
+        pass
+    finally:
+        clients.discard(ws)
 
 # WEB Interface
 @app.route("/", methods=["GET"])
@@ -117,6 +125,8 @@ async def api_update_display(request):
         text = json.loads(request.body)["text"]
     except (ValueError, KeyError, TypeError):
         return {"ok": False, "error": "bad message"}
-    
+    if type(text) is not str or not 1 <= len(text) <= 32:
+        return {"ok": False, "error": "bad message"}
+
     await update_display(text)
     return {"ok": True}, 201

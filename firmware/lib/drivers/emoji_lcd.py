@@ -1,7 +1,7 @@
 # Needs lcd_api.py and machine_i2c_lcd.py from github.com/dhylands/python_lcd
 from machine import Pin, SoftI2C
 from time import sleep
-from machine_i2c_lcd import I2cLcd
+from drivers.machine_i2c_lcd import I2cLcd
 
 ROWS, COLS = 2, 16
 

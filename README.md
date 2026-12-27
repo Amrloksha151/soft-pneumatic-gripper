@@ -172,13 +172,26 @@ flowchart LR
 [PHOTO OR GIF OF THE ARM PICKING UP A FRUIT]
 
 ## ⚙️ Installation
-1. Hold **BOOTSEL** while plugging in the Pico W, then copy the [MicroPython `.uf2` firmware](https://micropython.org/download/RPI_PICO_W/) to the drive that appears.
-2. Copy the [Microdot](https://github.com/miguelgrinberg/microdot) files `__init__.py`, `microdot.py`, `websocket.py` and `helpers.py` to `/lib/microdot/` on the board.
-3. Copy `lcd_api.py` and `machine_i2c_lcd.py` to `/lib/`.
-4. Set your 2.4 GHz WiFi name and password in `secrets.py`.
-5. Check pins and physical limits in `config.py`.
-6. Upload the contents of `board/`, including `drivers/` and `www/`, and reset.
-7. Open `http://gripper.local`, or the IP address printed on the serial console.
+1. Flash [MicroPython](https://micropython.org/download/) 1.29.0 on the board (`.uf2` on Pico 2 W via BOOTSEL, `.bin` on ESP32-S3 via `esptool.py`).
+2. Create `firmware/secrets.py` from `firmware/secrets.example.py` with your 2.4 GHz WiFi name and password. It is gitignored.
+3. Check pins and physical limits in `firmware/config.py`.
+
+### Upload to the board
+`firmware/` is the board image: copy its contents to the board root `/`. The layout is `main.py` + app `.py` files, `web/index.html`, `lib/drivers/*.py` and `lib/microdot/*.mpy` (precompiled Microdot for MicroPython 1.29.0, `.mpy` v6.3). Your own firmware stays `.py` so you can keep editing it.
+
+With **mpremote** (replace `COM3` with your port). Delete old `.py` copies of Microdot first, because MicroPython loads `foo.py` before `foo.mpy`:
+```bash
+mpremote connect COM3 rm -r :lib/microdot
+mpremote connect COM3 cp -r firmware/* :
+mpremote connect COM3 soft-reset
+```
+
+With **Thonny**: open the `firmware/` folder in the local file pane, select its contents (except `secrets.example.py`), and choose **Upload to /**. `.mpy` files upload as-is. In the device pane, delete any old `/lib/microdot/*.py` and old `/lib/` copies of `emoji_lcd.py`, `lcd_api.py`, `machine_i2c_lcd.py` if present.
+
+> [!NOTE]
+> `.mpy` bytecode must match the MicroPython version on the board. After a MicroPython upgrade, recompile `vendor/microdot/*.py` with the matching `mpy-cross` into `firmware/lib/microdot/`.
+
+Then open `http://gripper.local`, or the IP address printed on the serial console.
 
 > [!NOTE]
 > The web page loads Tailwind, jQuery and fonts online, so the viewing device needs internet access.

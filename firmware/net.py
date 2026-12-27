@@ -1,5 +1,6 @@
 """Connects to WiFi and keeps the connection alive."""
 import asyncio
+import gc
 import network
 
 import config
@@ -8,24 +9,28 @@ import secrets
 from display import update_display
 
 
-async def keep_connected():
+async def keep_connected(wlan):
     network.hostname(config.HOSTNAME)
-    wlan = network.WLAN(network.STA_IF)
-    while True:
+    while wlan is None:
         try:
-            wlan.active(False)
+            gc.collect()
+            wlan = network.WLAN(network.STA_IF)
             wlan.active(True)
-            wlan.config(pm=wlan.PM_NONE)   # no power saving: lower, steadier latency
-            break
+            wlan.config(pm=wlan.PM_NONE)
         except OSError as error:
             print("WiFi init error:", error)
+            gc.collect()
             await asyncio.sleep(1)
     was_connected = False
+    ticks = 0
 
     while True:
+        if ticks % 30 == 0:          # keep long-run fragmentation down
+            gc.collect()
+        ticks += 1
         if wlan.isconnected():
             if not was_connected:
-                print("WiFi up: ws://%s:%d/ws  (or %s.local)"
+                print("WiFi up: ws://%s:%d/ws/control  (or %s.local)"
                       % (wlan.ifconfig()[0], config.PORT, config.HOSTNAME))
                 await update_display("WiFi up...:smile:", page_time=1)
                 was_connected = True

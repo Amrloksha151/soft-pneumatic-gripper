@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import json
 
 from drivers.hx711 import HX711
@@ -59,6 +60,8 @@ def init_sensors():
 
 async def sample_sensors(sensors):
     """Background task: collects samples as they become ready."""
+    sensors.update(init_sensors())
+    gc.collect()
     while True:
         for sensor in sensors.values():
             sensor.update()
