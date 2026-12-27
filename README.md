@@ -34,7 +34,7 @@ A Raspberry Pi Pico W runs MicroPython firmware that drives the arm, reads its s
 ```mermaid
 flowchart LR
     Web[Web page] -->|HTTP| Pico[Pico W]
-    PC[PC script / gamepad / AI] -->|/ws/pc| Pico
+    PC[PC script / gamepad / AI] -->|/ws/control| Pico
     Client[Any client] <-->|/ws/sensors| Pico
     Pico --> Arm[Servos and pneumatic gripper]
     Sensors[Load cell and pressure sensor] --> Pico
@@ -114,7 +114,7 @@ Messages are JSON objects, one per WebSocket message. Add an optional `id` and i
 {"ok": true, "id": 1}
 ```
 
-### Arm: `ws://robotarm.local/ws/pc`
+### Arm: `ws://robotarm.local/ws/control`
 One client at a time. Send a message at least every 3 seconds, such as `ping`.
 
 | Command | Example | Effect |
