@@ -8,12 +8,12 @@ LINK_TIMEOUT_S = 3         # drop the PC if it is silent this long
 
 # --- Pins (GPIO numbers) ---
 PUMP_PIN = 13              # MOSFET input, high = pump on
-VALVE_PIN = None           # set to e.g. 16 if you have a release valve
+VALVE_PIN = 40           # set to e.g. 16 if you have a release valve
 LCD_SDA_PIN = 9            # I2C SDA
 LCD_SCL_PIN = 10            # I2C SCL
 HX711_DT_PIN = 4           # HX711 data pin
 HX711_SCK_PIN = 5          # HX711 clock pin
-HX710B_OUT_PIN = 14           # HX710B data pin
+HX710B_OUT_PIN = 6           # HX710B data pin
 HX710B_SCK_PIN = 15           # HX710B clock pin
 
 # --- Angle servos: physical limits ---
