@@ -51,9 +51,10 @@
   </svg>
 
   <section class="p-4">
-    <div class="grid grid-cols-2 border border-sky-100" role="group" aria-label="Who controls the arm">
+    <div class="grid grid-cols-3 border border-sky-100" role="group" aria-label="Who controls the arm">
       <button type="button" data-mode="web" aria-pressed="false" disabled class="py-4 font-bold hover:bg-sky-100/10 aria-pressed:bg-sky-50 aria-pressed:text-[#0f4c8a] disabled:opacity-40 disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">This page</button>
       <button type="button" data-mode="pc" aria-pressed="false" disabled class="py-4 font-bold hover:bg-sky-100/10 aria-pressed:bg-sky-50 aria-pressed:text-[#0f4c8a] disabled:opacity-40 disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">PC script</button>
+      <button type="button" data-mode="ai" aria-pressed="false" disabled class="py-4 font-bold hover:bg-sky-100/10 aria-pressed:bg-sky-50 aria-pressed:text-[#0f4c8a] disabled:opacity-40 disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">AI</button>
     </div>
     <p id="info" aria-live="polite" class="my-4 min-h-[3rem] border-l-2 border-dashed border-sky-200/60 pl-3 text-sm"></p>
 
@@ -121,8 +122,8 @@
 <script>
 // ---- Edit these to match your server ----
 const API = {
-  status:  "/api/status",         // GET  -> {"mode": "web"|"pc", "pc_connected": true|false}
-  mode:    "/api/mode",           // POST {"mode": "web"|"pc"} -> same shape as status
+  status:  "/api/status",         // GET  -> {"mode": "web"|"pc"|"ai", "pc_connected": true|false, "ai_connected": true|false}
+  mode:    "/api/mode",           // POST {"mode": "web"|"pc"|"ai"} -> same shape as status
   stop:    "/api/stop",           // POST -> {"ok": true}
   display: "/api/update_display"  // POST {"text": "..."} -> {"ok": true}
 };
@@ -137,7 +138,7 @@ const BTN = "border border-sky-100 px-2 py-1.5 text-xs font-bold hover:bg-sky-10
 // -----------------------------------------
 
 const state = {
-  online: false, mode: null, pcConnected: false, busy: false, message: "", ws: "down", wsError: "",
+  online: false, mode: null, pcConnected: false, aiConnected: false, busy: false, message: "", ws: "down", wsError: "",
   sensorWs: "down", sensorError: "", units: {}, data: {}, displayMessage: ""
 };
 let version = 0;   // lets us ignore status replies that are older than a mode change
@@ -165,9 +166,13 @@ function render() {
   });
   let info = "";
   if (state.online) {
-    info = state.mode === "pc"
-      ? "The PC script controls the arm. " + (state.pcConnected ? "" : "PC script not connected.")
-      : "This page controls the arm.";
+    if (state.mode === "pc") {
+      info = "The PC script controls the arm. " + (state.pcConnected ? "" : "PC script not connected.");
+    } else if (state.mode === "ai") {
+      info = "AI (grip.ai) controls the arm. " + (state.aiConnected ? "Connected." : "Waiting for grip.ai…");
+    } else {
+      info = "This page controls the arm.";
+    }
   }
   $("#info").text(state.message || info);
   $("#controls").toggleClass("hidden", state.mode !== "web");
@@ -343,7 +348,8 @@ function connectSensors() {
 function apply(reply) {
   state.online = true;
   state.pcConnected = !!reply.pc_connected;
-  if (state.mode === null || reply.mode === "pc") state.mode = reply.mode;
+  state.aiConnected = !!reply.ai_connected;
+  if (!state.busy) state.mode = reply.mode;
   if (state.mode === "web") connect(); else disconnect();
   connectSensors();
 }
@@ -401,12 +407,14 @@ $("[data-mode]").on("click", function () {
   state.busy = true;
   state.mode = mode;
   state.message = "Switching…";
-  if (mode === "pc") disconnect();
+  if (mode !== "web") disconnect();
   render();
   call(API.mode, { mode: mode })
     .done(reply => {
       if (reply.ok === false) { state.mode = previous; state.message = reply.error || "Could not switch."; return; }
       state.online = true;
+      state.pcConnected = !!reply.pc_connected;
+      state.aiConnected = !!reply.ai_connected;
       state.message = "";
     })
     .fail(() => { state.mode = previous; state.message = "Could not switch. Check the connection and try again."; })

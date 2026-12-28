@@ -5,6 +5,8 @@ HOSTNAME = "gripper"      # reachable as gripper.local
 PORT = 80
 WIFI_RETRY_S = 15          # wait this long before retrying WiFi
 LINK_TIMEOUT_S = 3         # drop the PC if it is silent this long
+MODES = ("web", "pc", "ai")
+AI_USER_AGENT = "grip.ai"  # required on /ws/control when mode is "ai"
 
 # --- Pins (GPIO numbers) ---
 PUMP_PIN = 13              # MOSFET input, high = pump on
