@@ -42,7 +42,7 @@ def _run(message):
         return {"reply": "pong"}
     if cmd == "status":
         return {"angles": arm.angles(),
-                "base_moving": arm.base_moving(), "pump": gripper.is_on()}
+                "base_moving": arm.base_moving(), "pump": gripper.power()}
     if cmd == "stop":
         return stop()
     if cmd not in ACTIVE_ONLY:
@@ -58,13 +58,20 @@ def _run(message):
         speed = _number(message.get("speed"), -limit, limit, "speed")
         ms = _number(message.get("ms"), 1, config.BASE["max_run_ms"], "ms")
         arm.spin(speed, int(ms))
-    elif message.get("state") == "close":
-        gripper.close()
-    elif message.get("state") == "open":
-        gripper.open()
     else:
-        raise CommandError("out_of_range", "state: close or open")
+        _grip(message)
 
+def _grip(message):
+    state = message.get("state")
+    if state == "close":
+        power = message.get("power", config.PUMP_DEFAULT_POWER)
+        gripper.close(_number(power, config.PUMP_MIN_POWER, 100, "power"))
+    elif state == "open":
+        gripper.open()
+    elif state == "hold":
+        gripper.off()
+    else:
+        raise CommandError("out_of_range", "state: close, open or hold")
 
 def _number(value, low, high, label):
     if type(value) not in (int, float) or not low <= value <= high:

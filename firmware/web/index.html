@@ -59,17 +59,26 @@
 
     <div id="controls" class="hidden border-t border-dashed border-sky-200/60 pt-4" aria-label="Arm controls">
       <div class="flex items-center justify-between gap-2 text-xs text-sky-200">
-        <p id="ws-info" role="status" aria-live="polite">Arm link: connecting…</p>
-        <p id="telemetry">Base: still · Pump: off</p>
+        <p id="ws-info" class="min-w-0 flex-1" role="status" aria-live="polite">Arm link: connecting…</p>
+        <p id="telemetry">Base: still · Pump: 0%</p>
+        <button type="button" data-cmd="ping" class="shrink-0 border border-sky-100 px-2 py-1 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Ping</button>
       </div>
       <div id="joints" class="mt-3 space-y-2"></div>
-      <div class="mt-4 grid grid-cols-3 gap-2 text-sm font-bold">
+      <div class="mt-4 border-t border-dashed border-sky-200/60 pt-3">
+        <div class="grid grid-cols-[5.5rem_1fr_3rem] items-center gap-2 text-sm">
+          <label for="pump-power">Pump %</label>
+          <input id="pump-power" type="range" min="30" max="100" value="100" class="accent-sky-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300">
+          <span id="pump-power-val" class="text-right">100%</span>
+        </div>
+        <p class="mt-1 text-xs text-sky-200">Close: 30–100% PWM, auto-stops after 20 s. Hold: valve shut, pump off. Open: release valve (~1 s).</p>
+      </div>
+      <div class="mt-3 grid grid-cols-3 gap-2 text-sm font-bold">
         <button type="button" data-cmd="home" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Home</button>
         <button type="button" data-cmd="spin" data-speed="-30" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Spin ←</button>
         <button type="button" data-cmd="spin" data-speed="30" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Spin →</button>
         <button type="button" data-cmd="grip" data-state="close" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Grip close</button>
+        <button type="button" data-cmd="grip" data-state="hold" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Hold</button>
         <button type="button" data-cmd="grip" data-state="open" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Grip open</button>
-        <button type="button" data-cmd="ping" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Ping</button>
       </div>
     </div>
 
@@ -196,7 +205,7 @@ function syncAngles(reply) {
       $("#val-" + name).text(angles[name] + "°");
     }
   });
-  $("#telemetry").text("Base: " + (reply.base_moving ? "moving" : "still") + " · Pump: " + (reply.pump ? "on" : "off"));
+  $("#telemetry").text("Base: " + (reply.base_moving ? "moving" : "still") + " · Pump: " + (Number(reply.pump) || 0) + "%");
 }
 
 function connect() {
@@ -369,12 +378,19 @@ $("#joints").on("click", "button[data-step]", function () {
   const name = $(this).data("joint");
   send({ cmd: "move_by", joints: { [name]: Number($(this).data("step")) } });
 });
+$("#pump-power").on("input", function () {
+  $("#pump-power-val").text($(this).val() + "%");
+});
 $("[data-cmd]").on("click", function () {
   const cmd = $(this).data("cmd");
   const message = { cmd: cmd };
   if (cmd === "spin") { message.speed = Number($(this).data("speed")); message.ms = 500; }
-  if (cmd === "grip") message.state = $(this).data("state");
+  if (cmd === "grip") {
+    message.state = $(this).data("state");
+    if (message.state === "close") message.power = Number($("#pump-power").val());
+  }
   send(message);
+  if (cmd === "grip") send({ cmd: "status" });
 });
 
 $("[data-mode]").on("click", function () {

@@ -63,3 +63,6 @@ BASE = {
 # --- Gripper ---
 PUMP_MAX_ON_S = 20         # pump is forced off after this
 VALVE_OPEN_S = 1           # how long the release valve stays open 
+PUMP_PWM_HZ = 1000
+PUMP_MIN_POWER = 30
+PUMP_DEFAULT_POWER = 100
