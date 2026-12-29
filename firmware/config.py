@@ -10,7 +10,7 @@ AI_USER_AGENT = "grip.ai"  # required on /ws/control when mode is "ai"
 
 # --- Pins (GPIO numbers) ---
 PUMP_PIN = 13              # MOSFET input, high = pump on
-VALVE_PIN = 40           # set to e.g. 16 if you have a release valve
+VALVE_PIN = None           # set to e.g. 16 if you have a release valve
 LCD_SDA_PIN = 9            # I2C SDA
 LCD_SCL_PIN = 10            # I2C SCL
 HX711_DT_PIN = 4           # HX711 data pin
