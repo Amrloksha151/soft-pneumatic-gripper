@@ -8,7 +8,7 @@ import config
 import gripper
 
 TICK_MS = 20
-ACTIVE_ONLY = ("move", "move_by", "home", "spin", "grip")
+ACTIVE_ONLY = ("move", "move_by", "home", "grip")
 
 
 class CommandError(Exception):
@@ -41,8 +41,7 @@ def _run(message):
     if cmd == "ping":
         return {"reply": "pong"}
     if cmd == "status":
-        return {"angles": arm.angles(),
-                "base_moving": arm.base_moving(), "pump": gripper.power()}
+        return {"angles": arm.angles(), "pump": gripper.power()}
     if cmd == "stop":
         return stop()
     if cmd not in ACTIVE_ONLY:
@@ -53,11 +52,6 @@ def _run(message):
     elif cmd == "home":
         for name, s in config.JOINTS.items():
             arm.move(name, s["home"], s["max_speed"])
-    elif cmd == "spin":
-        limit = config.BASE["max_speed"]
-        speed = _number(message.get("speed"), -limit, limit, "speed")
-        ms = _number(message.get("ms"), 1, config.BASE["max_run_ms"], "ms")
-        arm.spin(speed, int(ms))
     else:
         _grip(message)
 

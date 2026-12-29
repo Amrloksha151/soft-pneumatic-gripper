@@ -61,7 +61,7 @@
     <div id="controls" class="hidden border-t border-dashed border-sky-200/60 pt-4" aria-label="Arm controls">
       <div class="flex items-center justify-between gap-2 text-xs text-sky-200">
         <p id="ws-info" class="min-w-0 flex-1" role="status" aria-live="polite">Arm link: connecting…</p>
-        <p id="telemetry">Base: still · Pump: 0%</p>
+        <p id="telemetry">Pump: 0%</p>
         <button type="button" data-cmd="ping" class="shrink-0 border border-sky-100 px-2 py-1 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Ping</button>
       </div>
       <div id="joints" class="mt-3 space-y-2"></div>
@@ -73,13 +73,11 @@
         </div>
         <p class="mt-1 text-xs text-sky-200">Close: 30–100% PWM, auto-stops after 20 s. Hold: valve shut, pump off. Open: release valve (~1 s).</p>
       </div>
-      <div class="mt-3 grid grid-cols-3 gap-2 text-sm font-bold">
-        <button type="button" data-cmd="home" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Home</button>
-        <button type="button" data-cmd="spin" data-speed="-30" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Spin ←</button>
-        <button type="button" data-cmd="spin" data-speed="30" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Spin →</button>
+      <div class="mt-3 grid grid-cols-2 gap-2 text-sm font-bold sm:grid-cols-4">
         <button type="button" data-cmd="grip" data-state="close" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Grip close</button>
         <button type="button" data-cmd="grip" data-state="hold" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Hold</button>
         <button type="button" data-cmd="grip" data-state="open" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Grip open</button>
+        <button type="button" data-cmd="home" class="border border-sky-100 py-2 hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">Home</button>
       </div>
     </div>
 
@@ -133,7 +131,7 @@ const POLL_MS = 1000;
 const PING_MS = 1000;   // server drops silent links after LINK_TIMEOUT_S
 const SENSOR_POLL_MS = 1000;
 const TIMEOUT_MS = 2500;
-const JOINTS = ["shoulder", "elbow", "wrist"];
+const JOINTS = ["base", "shoulder", "elbow", "wrist"];
 const BTN = "border border-sky-100 px-2 py-1.5 text-xs font-bold hover:bg-sky-100/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300";
 // -----------------------------------------
 
@@ -210,7 +208,7 @@ function syncAngles(reply) {
       $("#val-" + name).text(angles[name] + "°");
     }
   });
-  $("#telemetry").text("Base: " + (reply.base_moving ? "moving" : "still") + " · Pump: " + (Number(reply.pump) || 0) + "%");
+  $("#telemetry").text("Pump: " + (Number(reply.pump) || 0) + "%");
 }
 
 function connect() {
@@ -365,7 +363,7 @@ function poll() {
 JOINTS.forEach(name => $("#joints").append(`
   <div class="grid grid-cols-[4.5rem_1fr_3rem_auto] items-center gap-2 text-sm">
     <label for="joint-${name}">${name[0].toUpperCase() + name.slice(1)}</label>
-    <input id="joint-${name}" data-joint="${name}" type="range" min="20" max="160" value="90" class="accent-sky-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300">
+    <input id="joint-${name}" data-joint="${name}" type="range" min="10" max="170" value="90" class="accent-sky-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300">
     <span id="val-${name}" class="text-right">90°</span>
     <span class="flex gap-1">
       <button type="button" data-joint="${name}" data-step="-5" class="border border-sky-100 px-2 hover:bg-sky-100/10 disabled:opacity-40">−</button>
@@ -390,7 +388,6 @@ $("#pump-power").on("input", function () {
 $("[data-cmd]").on("click", function () {
   const cmd = $(this).data("cmd");
   const message = { cmd: cmd };
-  if (cmd === "spin") { message.speed = Number($(this).data("speed")); message.ms = 500; }
   if (cmd === "grip") {
     message.state = $(this).data("state");
     if (message.state === "close") message.power = Number($("#pump-power").val());

@@ -20,8 +20,8 @@ HX710B_SCK_PIN = 15           # HX710B clock pin
 
 # --- Angle servos: physical limits ---
 SERVO_DEFAULTS = {
-    "min_angle": 20,       # deg, cautious until you measure the real range
-    "max_angle": 160,      # deg
+    "min_angle": 10,       # deg, cautious until you measure the real range
+    "max_angle": 170,      # deg
     "home": 90,            # deg, position at startup
     "max_speed": 45,       # deg per second
     "min_us": 500,         # pulse width at 0 deg
@@ -47,19 +47,10 @@ def servo(pin, **overrides):
 
 # Override per joint, e.g. servo(5, min_angle=40, max_angle=130)
 JOINTS = {
-    "shoulder": servo(18),
-    "elbow": servo(16),
+    "base": servo(12),
+    "shoulder": servo(5),
+    "elbow": servo(6),
     "wrist": servo(7),
-}
-
-# --- Base (continuous 360 servo) ---
-BASE = {
-    "pin": 12,
-    "stop_us": 1500,       # tune until the base does not creep
-    "range_us": 500,       # offset from stop_us at 100 % speed
-    "max_speed": 30,       # percent
-    "max_run_ms": 2000,    # longest single move
-    "invert": False,
 }
 
 # --- Gripper ---
